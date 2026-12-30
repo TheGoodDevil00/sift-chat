@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Sift — Research Assistant with Temporal Memory',
+  title: 'Sift | Research Assistant with Temporal Memory',
   description:
     'Sift connects your prior conversations with live web evidence, searches when freshness matters, and clearly verifies what has changed.',
   icons: {

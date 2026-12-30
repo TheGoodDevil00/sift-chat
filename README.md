@@ -1,4 +1,4 @@
-# Sift — Conversational Web Research Agent with Temporal Memory
+# Sift: Conversational Web Research Agent with Temporal Memory
 
 > **LLM output is probabilistic. Product correctness cannot be.**
 

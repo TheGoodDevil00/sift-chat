@@ -1,4 +1,4 @@
-# Sift — Architecture
+# Sift Architecture
 
 Sift is a Next.js research agent built around a narrow model surface (**one tool: `web_search`**) and deterministic server infrastructure for memory, grounding, observability, verification, and durability.
 
