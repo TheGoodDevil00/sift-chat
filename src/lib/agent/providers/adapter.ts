@@ -11,12 +11,19 @@ export interface ToolCallRecord {
   arguments: string;
 }
 
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
 export interface ProviderStreamEvent {
   type: 'delta' | 'thinking' | 'tool_call' | 'done';
   text?: string;
   toolCall?: ToolCallRecord;
   finishReason?: string;
   responseId?: string;
+  usage?: TokenUsage;
 }
 
 export interface ToolDefinition {

@@ -114,12 +114,20 @@ describe('listProviderModels', () => {
     expect(result.models.some((m) => m.id.includes('llama'))).toBe(true);
   });
 
-  it('fetches OpenRouter models with proper routing headers', async () => {
+  it('fetches OpenRouter models with proper routing headers and warns on invalid key', async () => {
     global.fetch = vi.fn().mockImplementation((url, init) => {
       expect(init.headers['HTTP-Referer']).toBe('https://sift.local');
       expect(init.headers['X-Title']).toBe('Sift Research Agent');
+      if (String(url).endsWith('/key')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ data: { label: 'test' } }),
+        } as any);
+      }
       return Promise.resolve({
         ok: true,
+        status: 200,
         json: async () => ({
           data: [
             { id: 'anthropic/claude-3.5-sonnet', name: 'Anthropic: Claude 3.5 Sonnet' },
@@ -131,9 +139,15 @@ describe('listProviderModels', () => {
 
     const result = await listProviderModels('openrouter', 'sk-or-v1-test');
     expect(result.provider).toBe('openrouter');
+    expect(result.warning).toBeUndefined();
     expect(result.models.length).toBe(2);
     expect(result.models[0].id).toBe('anthropic/claude-3.5-sonnet');
     expect(result.models[1].id).toBe('meta-llama/llama-3.3-70b-instruct:free');
+
+    // Non-sk-or key should return models with a clear format warning instead of failing silently
+    const badKeyResult = await listProviderModels('openrouter', 'gsk_wrong_provider_key');
+    expect(badKeyResult.models.length).toBe(2);
+    expect(badKeyResult.warning).toContain('Groq');
   });
 
   it('fetches Ollama local models without requiring an API key', async () => {

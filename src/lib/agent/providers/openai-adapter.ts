@@ -5,6 +5,7 @@ import type {
   ProviderStreamEvent,
   ToolDefinition,
   ToolCallRecord,
+  TokenUsage,
 } from './adapter';
 
 export class OpenAIAdapter implements ProviderAdapter {
@@ -84,7 +85,11 @@ export class OpenAIAdapter implements ProviderAdapter {
       requestPayload.tool_choice = 'auto';
     }
 
-    // Pass reasoning_effort for reasoning models (e.g. o1, o3, o4)
+    if (!this.isOllama) {
+      (requestPayload as any).stream_options = { include_usage: true };
+    }
+
+    // Pass reasoning_effort for reasoning models (o1/o3/o4/gpt-5/gpt-6)
     if (/^(o1|o3|o4)/i.test(this.model) && this.reasoningEffort) {
       (requestPayload as any).reasoning_effort = this.reasoningEffort;
     }
@@ -92,10 +97,23 @@ export class OpenAIAdapter implements ProviderAdapter {
     const stream = await this.client.chat.completions.create(requestPayload, { signal });
     const toolCallsAcc: Record<number, ToolCallRecord> = {};
     let inThinkTag = false;
-    let finishReasonEmitted = false;
+    let finishReason: string | undefined;
+    let responseId: string | undefined;
+    let usage: TokenUsage | undefined;
 
     for await (const chunk of stream) {
       if (signal?.aborted) throw new Error('AbortError');
+      if (chunk.id) responseId = chunk.id;
+
+      if ((chunk as any).usage) {
+        const u = (chunk as any).usage;
+        usage = {
+          inputTokens: u.prompt_tokens || 0,
+          outputTokens: u.completion_tokens || 0,
+          totalTokens: u.total_tokens || (u.prompt_tokens || 0) + (u.completion_tokens || 0),
+        };
+      }
+
       const choice = chunk.choices?.[0];
       if (!choice) continue;
 
@@ -119,9 +137,9 @@ export class OpenAIAdapter implements ProviderAdapter {
         yield { type: 'thinking', text: reasoningChunk };
       }
 
-      // 3. Text content deltas (with <think>...</think> tag handling for models that stream reasoning in content)
+      // 3. Text content deltas (with <think>...</think> tag handling)
       if (choice.delta?.content) {
-        let contentChunk = choice.delta.content;
+        const contentChunk = choice.delta.content;
 
         if (contentChunk.includes('<think>')) {
           inThinkTag = true;
@@ -155,43 +173,29 @@ export class OpenAIAdapter implements ProviderAdapter {
         yield { type: 'delta', text: contentChunk };
       }
 
-      // 4. Finish reason
       if (choice.finish_reason) {
-        for (const tc of Object.values(toolCallsAcc)) {
-          if (tc.name) {
-            yield {
-              type: 'tool_call',
-              toolCall: {
-                id: tc.id || `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-                name: tc.name,
-                arguments: tc.arguments,
-              },
-            };
-          }
-        }
-        finishReasonEmitted = true;
+        finishReason = choice.finish_reason;
+      }
+    }
+
+    for (const tc of Object.values(toolCallsAcc)) {
+      if (tc.name) {
         yield {
-          type: 'done',
-          finishReason: choice.finish_reason,
-          responseId: chunk.id,
+          type: 'tool_call',
+          toolCall: {
+            id: tc.id || `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            name: tc.name,
+            arguments: tc.arguments,
+          },
         };
       }
     }
 
-    if (!finishReasonEmitted) {
-      for (const tc of Object.values(toolCallsAcc)) {
-        if (tc.name) {
-          yield {
-            type: 'tool_call',
-            toolCall: {
-              id: tc.id || `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              name: tc.name,
-              arguments: tc.arguments,
-            },
-          };
-        }
-      }
-      yield { type: 'done', finishReason: 'completed' };
-    }
+    yield {
+      type: 'done',
+      finishReason: finishReason || 'completed',
+      responseId,
+      usage,
+    };
   }
 }

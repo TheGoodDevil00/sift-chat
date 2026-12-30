@@ -8,7 +8,12 @@ import {
   migrateLegacyPlaintextKeys,
   clearEntireVault,
 } from '@/lib/crypto/vault';
-import { scrubSensitiveStrings, maskApiKey } from '@/lib/crypto/scrub';
+import {
+  scrubSensitiveStrings,
+  maskApiKey,
+  normalizeApiKey,
+  validateProviderKeyFormat,
+} from '@/lib/crypto/scrub';
 
 // In-memory mock storage for Vitest Node environment
 class MockLocalStorage implements Storage {
@@ -60,6 +65,31 @@ describe('Cryptographic Scrubbing & Redaction', () => {
     expect(maskApiKey('gsk_1234567890abcdef1234')).toBe('gsk_••••••••••••1234');
     expect(maskApiKey('sk-ant-very-long-secret-key-9999')).toBe('sk-a••••••••••••9999');
     expect(maskApiKey('')).toBe('');
+  });
+
+  it('normalizes pasted API keys by stripping export/env prefixes, Bearer, quotes, backticks, and invisible chars', () => {
+    expect(normalizeApiKey('Bearer sk-or-v1-abc123')).toBe('sk-or-v1-abc123');
+    expect(normalizeApiKey('Authorization: Bearer sk-or-v1-abc123')).toBe('sk-or-v1-abc123');
+    expect(normalizeApiKey('export OPENROUTER_API_KEY="sk-or-v1-abc123"\n')).toBe('sk-or-v1-abc123');
+    expect(normalizeApiKey('OPENROUTER_KEY=`sk-or-v1-abc123`')).toBe('sk-or-v1-abc123');
+    expect(normalizeApiKey('\uFEFF\u200Bsk-or-v1-abc123')).toBe('sk-or-v1-abc123');
+    expect(normalizeApiKey(" 'sk-proj-xyz' ")).toBe('sk-proj-xyz');
+  });
+
+  it('validates provider key format and catches cross-provider mismatches', () => {
+    expect(validateProviderKeyFormat('openrouter', 'sk-or-v1-abc123')).toEqual({ valid: true });
+
+    const groqInOr = validateProviderKeyFormat('openrouter', 'gsk_1234567890');
+    expect(groqInOr.valid).toBe(false);
+    if (!groqInOr.valid) expect(groqInOr.reason).toContain('Groq');
+
+    const badOrPrefix = validateProviderKeyFormat('openrouter', 'not-an-openrouter-key');
+    expect(badOrPrefix.valid).toBe(false);
+    if (!badOrPrefix.valid) expect(badOrPrefix.reason).toContain('sk-or-v1-');
+
+    const bulletKey = validateProviderKeyFormat('openai', 'sk-p••••••••1234');
+    expect(bulletKey.valid).toBe(false);
+    if (!bulletKey.valid) expect(bulletKey.reason).toContain('non-ASCII');
   });
 });
 

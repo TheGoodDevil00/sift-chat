@@ -1,4 +1,5 @@
 import type { SupportedProvider } from '@/types/chat';
+import { normalizeApiKey, validateProviderKeyFormat } from '@/lib/crypto/scrub';
 
 export interface ProviderModelItem {
   id: string;
@@ -28,43 +29,44 @@ export const PROVIDER_FALLBACK_MODELS: Record<SupportedProvider, ProviderModelIt
     { id: 'mixtral-8x7b-32768', name: 'mixtral-8x7b-32768 (Long Context)' },
   ],
   openai: [
-    { id: 'gpt-4o', name: 'gpt-4o (Flagship Omni)' },
-    { id: 'gpt-4o-mini', name: 'gpt-4o-mini (Fast)' },
-    { id: 'o1', name: 'o1 (Deep Reasoning)' },
-    { id: 'o1-mini', name: 'o1-mini' },
-    { id: 'o3-mini', name: 'o3-mini (Reasoning)' },
+    { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra (Flagship Reasoning)' },
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol (Balanced)' },
+    { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra (Fast)' },
+    { id: 'gpt-6-luna', name: 'GPT-6 Luna (Ultra-Fast)' },
+    { id: 'gpt-4o', name: 'gpt-4o (Legacy Omni)' },
   ],
   anthropic: [
-    { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet' },
-    { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku' },
-    { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus' },
+    { id: 'claude-opus-5-6', name: 'Claude Opus 5.6 (Flagship)' },
+    { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6 (Balanced)' },
+    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5 (Fast)' },
+    { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
   ],
   gemini: [
-    { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash' },
-    { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro' },
-    { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash' },
+    { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon (Frontier Reasoning)' },
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon (High Performance)' },
+    { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen (Fast & Free Tier)' },
+    { id: 'gemini-helium', name: 'Gemini Helium (Balanced)' },
+    { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
   ],
   deepseek: [
-    { id: 'deepseek-chat', name: 'deepseek-chat (V3)' },
-    { id: 'deepseek-reasoner', name: 'deepseek-reasoner (R1)' },
+    { id: 'deepseek-chat', name: 'deepseek-chat' },
+    { id: 'deepseek-reasoner', name: 'deepseek-reasoner' },
   ],
   xai: [
+    { id: 'grok-3-latest', name: 'grok-3-latest' },
     { id: 'grok-2-1212', name: 'grok-2-1212' },
-    { id: 'grok-2-vision-1212', name: 'grok-2-vision-1212' },
-    { id: 'grok-beta', name: 'grok-beta' },
   ],
   cohere: [
     { id: 'command-r-plus-08-2024', name: 'command-r-plus-08-2024' },
     { id: 'command-r-08-2024', name: 'command-r-08-2024' },
   ],
   openrouter: [
-    { id: 'anthropic/claude-3.5-sonnet', name: 'Anthropic: Claude 3.5 Sonnet' },
-    { id: 'meta-llama/llama-3.3-70b-instruct', name: 'Meta: Llama 3.3 70B Instruct' },
+    { id: 'anthropic/claude-sonnet-5.6', name: 'Anthropic: Claude Sonnet 5.6' },
+    { id: 'google/gemini-4-carbon', name: 'Google: Gemini 4 Carbon' },
+    { id: 'google/gemini-4-hydrogen', name: 'Google: Gemini 4 Hydrogen' },
+    { id: 'openai/gpt-6.2-sol', name: 'OpenAI: GPT-6.2 Sol' },
     { id: 'meta-llama/llama-3.3-70b-instruct:free', name: 'Meta: Llama 3.3 70B Instruct (Free)' },
-    { id: 'google/gemini-2.0-flash-lite-preview-02-05:free', name: 'Gemini 2.0 Flash Lite (Free)' },
-    { id: 'deepseek/deepseek-r1:free', name: 'DeepSeek R1 (Free)' },
     { id: 'deepseek/deepseek-chat', name: 'DeepSeek: DeepSeek Chat' },
-    { id: 'qwen/qwen-2.5-coder-32b-instruct:free', name: 'Qwen 2.5 Coder 32B (Free)' },
   ],
   ollama: [
     { id: 'llama3.2', name: 'llama3.2 (Meta Llama 3.2 3B)' },
@@ -92,7 +94,7 @@ export async function listProviderModels(
   apiKey: string,
   customBaseUrl?: string
 ): Promise<ListModelsResult> {
-  const trimmedKey = apiKey.trim();
+  const trimmedKey = normalizeApiKey(apiKey);
   const isLocalProvider = provider === 'ollama' || provider === 'local';
   if (!trimmedKey && !isLocalProvider && provider !== 'openrouter') {
     throw new Error(`API key is required to fetch models for ${provider}.`);
@@ -277,10 +279,12 @@ async function fetchOpenAIModels(
     .sort((a, b) => {
       const getPriority = (id: string) => {
         const lower = id.toLowerCase();
-        if (lower.startsWith('gpt-4o')) return 1;
-        if (lower.startsWith('o3')) return 2;
-        if (lower.startsWith('o1')) return 3;
-        if (lower.startsWith('gpt-4')) return 4;
+        if (lower.startsWith('gpt-6')) return 1;
+        if (lower.startsWith('gpt-5')) return 2;
+        if (lower.startsWith('o4') || lower.startsWith('o3')) return 3;
+        if (lower.startsWith('gpt-4o')) return 4;
+        if (lower.startsWith('o1')) return 5;
+        if (lower.startsWith('gpt-4')) return 6;
         return 10;
       };
       const diff = getPriority(a.id) - getPriority(b.id);
@@ -373,7 +377,19 @@ async function fetchGeminiModels(
         description: m.description,
       };
     })
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => {
+      const rank = (id: string) => {
+        const lower = id.toLowerCase();
+        if (lower.startsWith('gemini-4')) return 1;
+        if (lower.startsWith('gemini-helium')) return 2;
+        if (lower.startsWith('gemini-3')) return 3;
+        if (lower.startsWith('gemini-2')) return 4;
+        return 10;
+      };
+      const diff = rank(a.id) - rank(b.id);
+      if (diff !== 0) return diff;
+      return a.id.localeCompare(b.id);
+    });
 
   return { provider: 'gemini', models, live: true };
 }
@@ -503,14 +519,46 @@ async function fetchOpenRouterModels(
   apiKey: string,
   signal: AbortSignal
 ): Promise<ListModelsResult> {
-  const headers: Record<string, string> = {
+  const baseHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
     'HTTP-Referer': 'https://sift.local',
     'X-Title': 'Sift Research Agent',
   };
+  const headers: Record<string, string> = { ...baseHeaders };
+  let keyWarning: string | undefined;
+
   if (apiKey && apiKey.trim()) {
-    headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+    const formatCheck = validateProviderKeyFormat('openrouter', apiKey.trim());
+    if (!formatCheck.valid) {
+      keyWarning = formatCheck.reason;
+    } else {
+      headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+    }
   }
+
+  // OpenRouter's /models endpoint is public and ignores invalid auth headers,
+  // so verify the supplied key against /api/v1/key in parallel to surface auth
+  // issues immediately in Provider Settings.
+  const keyCheckPromise = headers['Authorization']
+    ? fetch('https://openrouter.ai/api/v1/key', {
+        method: 'GET',
+        headers,
+        signal,
+      })
+        .then(async (keyRes) => {
+          if (keyRes.status === 401 || keyRes.status === 403) {
+            const errText = await keyRes.text().catch(() => '');
+            let msg = 'Invalid or revoked OpenRouter API key';
+            try {
+              const parsed = JSON.parse(errText);
+              msg = parsed.error?.message || msg;
+            } catch {}
+            return `OpenRouter rejected this API key (${keyRes.status}): ${msg}. Check your sk-or-v1-... key at openrouter.ai/keys.`;
+          }
+          return undefined;
+        })
+        .catch(() => undefined)
+    : Promise.resolve(undefined);
 
   let res = await fetch('https://openrouter.ai/api/v1/models', {
     method: 'GET',
@@ -520,10 +568,9 @@ async function fetchOpenRouterModels(
 
   // If 401 occurred (e.g. key expired or invalid), retry without key since /models is public
   if (res.status === 401 && headers['Authorization']) {
-    delete headers['Authorization'];
     res = await fetch('https://openrouter.ai/api/v1/models', {
       method: 'GET',
-      headers,
+      headers: baseHeaders,
       signal,
     });
   }
@@ -538,7 +585,7 @@ async function fetchOpenRouterModels(
     throw new Error(`OpenRouter models error (${res.status}): ${message}`);
   }
 
-  const json = await res.json();
+  const [json, verifiedWarning] = await Promise.all([res.json(), keyCheckPromise]);
   const data: any[] = json.data || [];
 
   const models: ProviderModelItem[] = data.map((m) => ({
@@ -548,7 +595,12 @@ async function fetchOpenRouterModels(
     description: m.description,
   }));
 
-  return { provider: 'openrouter', models, live: true };
+  return {
+    provider: 'openrouter',
+    models,
+    live: true,
+    warning: keyWarning || verifiedWarning,
+  };
 }
 
 // ---------------------------------------------------------------------------

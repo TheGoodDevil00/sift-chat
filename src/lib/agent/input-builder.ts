@@ -1,5 +1,6 @@
 import type { Message, HistoryExcerpt, TemporalResolution } from '@/types/chat';
 import { formatZonedDate } from '../history/temporal';
+import { estimateTokens } from '../text';
 
 export interface AgentInputContext {
   userMessage: string;
@@ -27,10 +28,6 @@ export interface PreparedAgentMessages {
    * volatile questions may not be answered from model memory alone.
    */
   requiresSearch?: boolean;
-}
-
-function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
 }
 
 export function buildAgentInput(context: AgentInputContext): PreparedAgentMessages {

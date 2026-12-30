@@ -110,11 +110,17 @@ export class AnthropicAdapter implements ProviderAdapter {
     const activeToolCalls: Record<number, { id: string; name: string; partialJson: string }> = {};
     let currentBlockIndex = 0;
     let finishReason = 'completed';
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let responseId: string | undefined;
 
     for await (const event of stream) {
       if (signal?.aborted) throw new Error('AbortError');
 
-      if (event.type === 'content_block_start') {
+      if (event.type === 'message_start') {
+        responseId = (event as any).message?.id;
+        inputTokens = (event as any).message?.usage?.input_tokens || 0;
+      } else if (event.type === 'content_block_start') {
         currentBlockIndex = event.index;
         if (event.content_block.type === 'tool_use') {
           activeToolCalls[currentBlockIndex] = {
@@ -138,6 +144,9 @@ export class AnthropicAdapter implements ProviderAdapter {
         if (event.delta.stop_reason) {
           finishReason = event.delta.stop_reason;
         }
+        if ((event as any).usage?.output_tokens) {
+          outputTokens = (event as any).usage.output_tokens;
+        }
       }
     }
 
@@ -158,6 +167,11 @@ export class AnthropicAdapter implements ProviderAdapter {
     yield {
       type: 'done',
       finishReason,
+      responseId,
+      usage:
+        inputTokens || outputTokens
+          ? { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens }
+          : undefined,
     };
   }
 }

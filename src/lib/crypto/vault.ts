@@ -1,5 +1,5 @@
 import type { SupportedProvider } from '@/types/chat';
-import { maskApiKey } from './scrub';
+import { maskApiKey, normalizeApiKey } from './scrub';
 
 export interface EncryptedRecord {
   iv: string; // base64 12-byte IV
@@ -169,7 +169,7 @@ export async function saveProviderKey(
   provider: SupportedProvider | string,
   plaintextKey: string
 ): Promise<void> {
-  const trimmed = plaintextKey.trim();
+  const trimmed = normalizeApiKey(plaintextKey);
   if (!trimmed) {
     await removeProviderKey(provider);
     return;
@@ -241,10 +241,10 @@ export async function getProviderKey(provider: SupportedProvider | string): Prom
     );
 
     const dec = new TextDecoder();
-    const decrypted = dec.decode(decryptedBuffer);
+    const decrypted = normalizeApiKey(dec.decode(decryptedBuffer));
 
     inMemoryKeyCache.set(provider, decrypted);
-    return decrypted;
+    return decrypted || null;
   } catch (err) {
     console.warn(`Failed to decrypt credentials for provider ${provider}:`, err);
     return null;

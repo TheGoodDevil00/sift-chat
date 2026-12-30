@@ -1,34 +1,43 @@
 import { getConfig } from '../config';
 import { SIFT_SYSTEM_PROMPT } from './system-prompt';
 import type { PreparedAgentMessages } from './input-builder';
-import type { NormalizedAgentResponse } from './response-normalizer';
 import {
   internalWebSearchTool,
   webSearchToolSchema,
   type SearchEvidence,
 } from './tools/web-search';
 import { deepScrapeUrl } from './tools/deep-scrape';
-import { listProviderModels } from './providers/list-models';
+import { listProviderModels, PROVIDER_FALLBACK_MODELS } from './providers/list-models';
 import {
   createProviderAdapter,
   type ProviderAdapter,
   type ProviderMessage,
   type ToolDefinition,
   type ToolCallRecord,
+  type TokenUsage,
 } from './providers';
 import {
   normalizeSources,
-  extractCitationsFromText,
+  extractCitationsWithAudit,
+  getCanonicalUrl,
 } from '../citations/normalize';
-import { scrubSensitiveStrings } from '../crypto/scrub';
+import { scrubSensitiveStrings, normalizeApiKey, validateProviderKeyFormat } from '../crypto/scrub';
 import { validateCustomBaseUrl } from '../security/endpoint';
 import { parseVerificationReport, formatVerificationTable } from './verification';
-import type { ChatPhase, ClientProviderConfig, SupportedProvider } from '@/types/chat';
+import { estimateTokens } from '../text';
+import type { ExecutionTracer } from '../telemetry/trace';
+import type {
+  ChatPhase,
+  ClientProviderConfig,
+  NormalizedAgentResponse,
+  SupportedProvider,
+} from '@/types/chat';
 
 export interface AgentRunCallbacks {
   onStatus?: (phase: ChatPhase) => void;
   onDelta?: (text: string) => void;
   onThinking?: (text: string) => void;
+  onCheckpoint?: (stage: string, data?: Record<string, unknown>) => void;
 }
 
 export interface AgentRunResult {
@@ -39,20 +48,51 @@ export interface AgentRunResult {
   retryable?: boolean;
 }
 
+/**
+ * Detects when a model with ZERO live search evidence falls back to its stale
+ * training cutoff and asserts that a product/model/version does not exist or
+ * recites an outdated lineup as current fact.
+ */
+export function isStaleCutoffDenial(text: string): boolean {
+  const lower = text.toLowerCase();
+  const denialPatterns = [
+    /\bno evidence of a (?:model|product|service|version|plan) named\b/i,
+    /\bdoes not exist\b/i,
+    /\bno (?:official )?model (?:named|called)\b/i,
+    /\bno pricing data exists for\b/i,
+    /\blineup currently features\b/i,
+    /\bmy knowledge cutoff\b/i,
+    /\bas of my last (?:update|training)\b/i,
+  ];
+  return denialPatterns.some((re) => re.test(lower));
+}
+
+function zeroEvidenceFallbackMessage(): string {
+  return (
+    'Live web search did not return verifiable sources for this query right now, so I cannot confirm current details, release status, or pricing without guessing.\n\n' +
+    'This does not mean the product, model, or pricing does not exist — it only means live search could not retrieve authoritative pages on this attempt. ' +
+    'Try configuring a search API key (Exa, Firecrawl, Tavily, or Brave) in Provider Settings for reliable live retrieval, or retry shortly.'
+  );
+}
+
 async function synthesizeFromEvidence(
   adapter: ProviderAdapter,
   messages: ProviderMessage[],
   callbacks: AgentRunCallbacks | undefined,
-  signal: AbortSignal | undefined
-): Promise<string> {
+  signal: AbortSignal | undefined,
+  tracer?: ExecutionTracer
+): Promise<{ text: string; usage?: TokenUsage }> {
   messages.push({
     role: 'user',
     content:
       'You have already retrieved the web evidence above. Write the final answer now, using that evidence. Do not call any tools. If the evidence is insufficient, say exactly what could not be verified.',
   });
 
+  const span = tracer?.startSpan('model.invocation', 'model.synthesis');
   let synthesis = '';
+  let usage: TokenUsage | undefined;
   callbacks?.onStatus?.('writing');
+
   for await (const event of adapter.stream(messages, null, signal)) {
     if (signal?.aborted) throw new Error('AbortError');
     if (event.type === 'delta' && event.text) {
@@ -60,15 +100,23 @@ async function synthesizeFromEvidence(
       callbacks?.onDelta?.(event.text);
     } else if (event.type === 'thinking' && event.text) {
       callbacks?.onStatus?.('thinking');
+    } else if (event.type === 'done' && event.usage) {
+      usage = event.usage;
     }
   }
 
-  return synthesis.trim();
+  span?.end('OK', {
+    outputChars: synthesis.length,
+    inputTokens: usage?.inputTokens || 0,
+    outputTokens: usage?.outputTokens || 0,
+  });
+
+  return { text: synthesis.trim(), usage };
 }
 
 function fallbackFromEvidence(evidence: SearchEvidence[]): string {
   if (evidence.length === 0) {
-    return 'Based on the retrieved web sources, I was unable to verify definitive details for your query.';
+    return zeroEvidenceFallbackMessage();
   }
 
   const lines = evidence.slice(0, 6).map((item, index) => {
@@ -82,9 +130,6 @@ function fallbackFromEvidence(evidence: SearchEvidence[]): string {
 
 function ensureSourceList(finalText: string, evidence: SearchEvidence[]): string {
   if (evidence.length === 0) return finalText;
-  // If the model already cited a URL, keep its citations. If it omitted all
-  // links, append a deterministic list so an answer built on live evidence is
-  // never presented without provenance.
   if (/https?:\/\//i.test(finalText)) return finalText;
 
   const lines = evidence.slice(0, 6).map((item, index) => {
@@ -106,6 +151,8 @@ function evidenceToSources(evidence: SearchEvidence[]): Array<{
     source_metadata_json: JSON.stringify({
       retrievedAt: e.retrievedAt,
       publishedAt: e.publishedAt,
+      snippet: e.snippet?.slice(0, 500) || undefined,
+      evidencePassage: (e.extractedContent || e.snippet || '').slice(0, 1500) || undefined,
     }),
   }));
 }
@@ -119,14 +166,13 @@ export async function runAgent(
   assistantMessageId: string,
   callbacks?: AgentRunCallbacks,
   signal?: AbortSignal,
-  providerConfig?: ClientProviderConfig
+  providerConfig?: ClientProviderConfig,
+  tracer?: ExecutionTracer
 ): Promise<AgentRunResult> {
   const config = getConfig();
   const provider: SupportedProvider = providerConfig?.provider || 'openai';
 
   // 1. Validate a client-supplied endpoint before any credential is resolved.
-  // A custom base URL must never receive a server-side API key: the caller has to
-  // bring its own key. This closes the credential-exfiltration path.
   let safeCustomBaseUrl: string | undefined;
   if (providerConfig?.customBaseUrl) {
     const isLocalProvider = provider === 'ollama' || provider === 'local';
@@ -155,17 +201,17 @@ export async function runAgent(
     safeCustomBaseUrl = endpoint.url;
   }
 
-  // 2. Resolve API key
-  let apiKey = providerConfig?.apiKey?.trim();
+  // 2. Resolve & normalize API key (strips accidental Bearer/quotes/newlines)
+  let apiKey = normalizeApiKey(providerConfig?.apiKey);
   if (!apiKey) {
-    if (provider === 'openai') apiKey = config.openaiApiKey;
-    else if (provider === 'anthropic') apiKey = config.anthropicApiKey;
-    else if (provider === 'gemini') apiKey = config.geminiApiKey;
-    else if (provider === 'deepseek') apiKey = config.deepseekApiKey;
-    else if (provider === 'xai') apiKey = config.xaiApiKey;
-    else if (provider === 'cohere') apiKey = config.cohereApiKey;
-    else if (provider === 'openrouter') apiKey = config.openrouterApiKey;
-    else if (provider === 'groq') apiKey = config.groqApiKey;
+    if (provider === 'openai') apiKey = normalizeApiKey(config.openaiApiKey);
+    else if (provider === 'anthropic') apiKey = normalizeApiKey(config.anthropicApiKey);
+    else if (provider === 'gemini') apiKey = normalizeApiKey(config.geminiApiKey);
+    else if (provider === 'deepseek') apiKey = normalizeApiKey(config.deepseekApiKey);
+    else if (provider === 'xai') apiKey = normalizeApiKey(config.xaiApiKey);
+    else if (provider === 'cohere') apiKey = normalizeApiKey(config.cohereApiKey);
+    else if (provider === 'openrouter') apiKey = normalizeApiKey(config.openrouterApiKey);
+    else if (provider === 'groq') apiKey = normalizeApiKey(config.groqApiKey);
     else if (provider === 'ollama') apiKey = 'ollama';
     else if (provider === 'local') apiKey = 'local';
   }
@@ -183,7 +229,19 @@ export async function runAgent(
     };
   }
 
-  // 3. Resolve Model
+  if (!safeCustomBaseUrl && provider !== 'ollama' && provider !== 'local') {
+    const formatCheck = validateProviderKeyFormat(provider, apiKey);
+    if (!formatCheck.valid) {
+      return {
+        success: false,
+        errorCode: 'AUTHENTICATION_FAILED',
+        errorMessage: formatCheck.reason,
+        retryable: false,
+      };
+    }
+  }
+
+  // 3. Resolve Model (avoid unnecessary live /models round-trip if fallback or env model exists)
   let model = providerConfig?.model?.trim();
   if (!model) {
     if (provider === 'openai') model = config.openaiModel;
@@ -192,20 +250,25 @@ export async function runAgent(
     else if (provider === 'deepseek') model = config.deepseekModel;
     else if (provider === 'xai') model = config.xaiModel;
     else if (provider === 'cohere') model = config.cohereModel;
-    else if (provider === 'openrouter') model = config.openrouterModel || 'anthropic/claude-3.5-sonnet';
+    else if (provider === 'openrouter') model = config.openrouterModel || 'anthropic/claude-sonnet-5.6';
     else if (provider === 'groq') model = config.groqModel;
     else if (provider === 'ollama') model = 'llama3.2';
     else if (provider === 'local') model = 'local-model';
   }
 
   if (!model) {
-    try {
-      const liveData = await listProviderModels(provider, apiKey, safeCustomBaseUrl);
-      if (liveData.models && liveData.models.length > 0) {
-        model = liveData.models[0].id;
+    const fallbackFirst = PROVIDER_FALLBACK_MODELS[provider]?.[0]?.id;
+    if (fallbackFirst) {
+      model = fallbackFirst;
+    } else {
+      try {
+        const liveData = await listProviderModels(provider, apiKey, safeCustomBaseUrl);
+        if (liveData.models && liveData.models.length > 0) {
+          model = liveData.models[0].id;
+        }
+      } catch (listErr: any) {
+        console.warn(`Could not auto-fetch models for ${provider}:`, listErr.message);
       }
-    } catch (listErr: any) {
-      console.warn(`Could not auto-fetch models for ${provider}:`, listErr.message);
     }
   }
 
@@ -218,6 +281,7 @@ export async function runAgent(
     };
   }
 
+  tracer?.setContext({ provider, model });
   const fullInstructions = `${SIFT_SYSTEM_PROMPT}\n\n${prepared.systemPromptAdditions}`;
   const providerLabel = provider.toUpperCase();
 
@@ -232,7 +296,8 @@ export async function runAgent(
       providerLabel,
       callbacks,
       signal,
-      providerConfig
+      providerConfig,
+      tracer
     );
   } catch (err: any) {
     return handleProviderError(err, providerLabel, signal);
@@ -251,7 +316,8 @@ async function executeUnifiedToolLoop(
   providerLabel: string,
   callbacks?: AgentRunCallbacks,
   signal?: AbortSignal,
-  providerConfig?: ClientProviderConfig
+  providerConfig?: ClientProviderConfig,
+  tracer?: ExecutionTracer
 ): Promise<AgentRunResult> {
   const messages: ProviderMessage[] = [
     { role: 'system', content: fullInstructions },
@@ -264,48 +330,201 @@ async function executeUnifiedToolLoop(
   const tools: ToolDefinition[] = [webSearchToolSchema];
   const searchRequired = prepared.requiresSearch === true;
   const allEvidence: SearchEvidence[] = [];
+  const scrapedUrls = new Set<string>();
   let searchCallCount = 0;
+  let zeroEvidenceSearchRounds = 0;
   let forcedSearchRetry = false;
   let iterations = 0;
-  const maxIterations = 5;
+  const maxIterations = 4;
   let finalResponseId: string | undefined;
   let finalFinishReason: string | undefined;
+  const cumulativeUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  let sawRealUsage = false;
+
+  const recordUsage = (usage: TokenUsage | undefined, promptChars: number, outputChars: number) => {
+    if (usage && (usage.inputTokens > 0 || usage.outputTokens > 0)) {
+      sawRealUsage = true;
+      cumulativeUsage.inputTokens += usage.inputTokens;
+      cumulativeUsage.outputTokens += usage.outputTokens;
+      cumulativeUsage.totalTokens = cumulativeUsage.inputTokens + cumulativeUsage.outputTokens;
+      tracer?.addTokenUsage(usage, false);
+    } else {
+      const estIn = estimateTokens('x'.repeat(promptChars));
+      const estOut = estimateTokens('x'.repeat(outputChars));
+      cumulativeUsage.inputTokens += estIn;
+      cumulativeUsage.outputTokens += estOut;
+      cumulativeUsage.totalTokens = cumulativeUsage.inputTokens + cumulativeUsage.outputTokens;
+      tracer?.addTokenUsage({ inputTokens: estIn, outputTokens: estOut }, true);
+    }
+  };
+
+  const TURN_IDLE_TIMEOUT_MS = 35_000;
+  const TURN_MAX_TIMEOUT_MS = 90_000;
+  const isCompactBudgetProvider =
+    providerLabel === 'GROQ' || providerLabel === 'OLLAMA' || providerLabel === 'LOCAL';
+
+  const isTransientStreamError = (err: unknown): boolean => {
+    const msg = String((err as any)?.message || err || '').toLowerCase();
+    return (
+      msg.includes('fetch failed') ||
+      msg.includes('econnreset') ||
+      msg.includes('etimedout') ||
+      msg.includes('socket') ||
+      msg.includes('stream_idle_timeout') ||
+      msg.includes('terminated')
+    );
+  };
+
+  const isPayloadTooLargeError = (err: unknown): boolean => {
+    const status = (err as any)?.status || (err as any)?.statusCode;
+    const msg = String((err as any)?.message || err || '').toLowerCase();
+    return (
+      status === 413 ||
+      msg.includes('413') ||
+      msg.includes('request too large') ||
+      msg.includes('tokens per minute') ||
+      msg.includes('itpm') ||
+      msg.includes('context_length_exceeded')
+    );
+  };
+
+  const compactToolMessages = () => {
+    for (const msg of messages) {
+      if (msg.role !== 'tool') continue;
+      try {
+        const parsed = JSON.parse(msg.content);
+        if (Array.isArray(parsed?.results)) {
+          parsed.results = parsed.results.slice(0, 3).map((r: any) => ({
+            title: String(r.title || '').slice(0, 120),
+            url: r.url,
+            snippet: String(r.snippet || '').slice(0, 200),
+            publishedAt: r.publishedAt || null,
+          }));
+          msg.content = JSON.stringify(parsed);
+        }
+      } catch {
+        if (msg.content.length > 900) {
+          msg.content = msg.content.slice(0, 900);
+        }
+      }
+    }
+  };
 
   while (iterations++ < maxIterations) {
     if (signal?.aborted) throw new Error('AbortError');
 
+    const promptChars = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
+    const turnSpan = tracer?.startSpan('model.invocation', `model.turn.${iterations}`, {
+      iteration: iterations,
+      searchRequired,
+      evidenceSoFar: allEvidence.length,
+    });
+
     let turnText = '';
     const pendingToolCalls: ToolCallRecord[] = [];
+    let turnUsage: TokenUsage | undefined;
 
-    for await (const event of adapter.stream(messages, tools, signal)) {
-      if (signal?.aborted) throw new Error('AbortError');
+    // Buffer streaming deltas whenever search is mandatory AND we don't yet have
+    // live evidence (prevents leaking unverified memory or stale-cutoff denials).
+    const shouldStreamLive = !searchRequired || allEvidence.length > 0;
 
-      if (event.type === 'delta' && event.text) {
-        turnText += event.text;
-        // When search is mandatory and none has happened yet, buffer the turn.
-        // This prevents an unverified answer from being streamed before we can enforce the tool call.
-        if (!searchRequired || searchCallCount > 0) {
-          callbacks?.onStatus?.('writing');
-          callbacks?.onDelta?.(event.text);
+    let attempt = 0;
+    const maxTransportAttempts = 2;
+    while (true) {
+      attempt++;
+      const turnController = new AbortController();
+      let timedOutReason: string | null = null;
+      let streamedVisibleChars = 0;
+
+      const onParentAbort = () => turnController.abort();
+      signal?.addEventListener('abort', onParentAbort, { once: true });
+
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      const resetIdleTimer = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          timedOutReason = 'stream_idle_timeout';
+          turnController.abort();
+        }, TURN_IDLE_TIMEOUT_MS);
+      };
+      const maxTimer = setTimeout(() => {
+        timedOutReason = 'stream_max_timeout';
+        turnController.abort();
+      }, TURN_MAX_TIMEOUT_MS);
+
+      resetIdleTimer();
+
+      try {
+        for await (const event of adapter.stream(messages, tools, turnController.signal)) {
+          resetIdleTimer();
+          if (signal?.aborted) throw new Error('AbortError');
+
+          if (event.type === 'delta' && event.text) {
+            turnText += event.text;
+            if (shouldStreamLive) {
+              streamedVisibleChars += event.text.length;
+              callbacks?.onStatus?.('writing');
+              callbacks?.onDelta?.(event.text);
+            }
+          } else if (event.type === 'thinking' && event.text) {
+            callbacks?.onStatus?.('thinking');
+          } else if (event.type === 'tool_call' && event.toolCall) {
+            pendingToolCalls.push(event.toolCall);
+          } else if (event.type === 'done') {
+            if (event.finishReason) finalFinishReason = event.finishReason;
+            if (event.responseId) finalResponseId = event.responseId;
+            if (event.usage) turnUsage = event.usage;
+          }
         }
-      } else if (event.type === 'thinking' && event.text) {
-        // Reasoning tokens are not part of the product surface. Show a phase
-        // hint, but never stream or retain hidden chain-of-thought.
-        callbacks?.onStatus?.('thinking');
-      } else if (event.type === 'tool_call' && event.toolCall) {
-        pendingToolCalls.push(event.toolCall);
-      } else if (event.type === 'done') {
-        if (event.finishReason) finalFinishReason = event.finishReason;
-        if (event.responseId) finalResponseId = event.responseId;
+        break;
+      } catch (err: any) {
+        if (signal?.aborted) {
+          turnSpan?.end('ERROR', { attempt }, 'Aborted by user');
+          throw new Error('AbortError');
+        }
+        const effectiveErr = timedOutReason
+          ? new Error(`${providerLabel} stream stalled (${timedOutReason})`)
+          : err;
+
+        if (
+          attempt < maxTransportAttempts &&
+          streamedVisibleChars === 0 &&
+          (isTransientStreamError(effectiveErr) || isPayloadTooLargeError(effectiveErr))
+        ) {
+          if (isPayloadTooLargeError(effectiveErr)) {
+            compactToolMessages();
+          }
+          turnText = '';
+          pendingToolCalls.length = 0;
+          turnUsage = undefined;
+          tracer?.incrementRetry();
+          continue;
+        }
+
+        turnSpan?.end('ERROR', { attempt, timedOutReason: timedOutReason || 'none' }, effectiveErr?.message);
+        throw effectiveErr;
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+        clearTimeout(maxTimer);
+        signal?.removeEventListener('abort', onParentAbort);
       }
     }
 
-    // If no tool was called, we have our final response
+    recordUsage(turnUsage, promptChars, turnText.length);
+    turnSpan?.end('OK', {
+      toolCallsCount: pendingToolCalls.length,
+      outputChars: turnText.length,
+      inputTokens: turnUsage?.inputTokens || 0,
+      outputTokens: turnUsage?.outputTokens || 0,
+    });
+
+    // If no tool was called, finalize response
     if (pendingToolCalls.length === 0) {
       // Enforcement: a volatile question may not be answered from model memory alone.
       if (searchRequired && searchCallCount === 0) {
         if (!forcedSearchRetry) {
           forcedSearchRetry = true;
+          tracer?.incrementRetry();
           messages.push({ role: 'assistant', content: turnText });
           messages.push({
             role: 'user',
@@ -327,45 +546,69 @@ async function executeUnifiedToolLoop(
             model,
             responseId: finalResponseId || `${providerLabel.toLowerCase()}_${Date.now()}`,
             finishReason: 'search_not_completed',
+            usage: cumulativeUsage,
           },
         };
       }
 
       let finalText = turnText.trim();
 
-      // Check if output is a JSON structured verification report
-      const structuredReport = parseVerificationReport(finalText);
-      if (structuredReport) {
-        finalText = formatVerificationTable(structuredReport);
-      }
-
-      if (!finalText) {
-        // Some tool-capable models return an empty final turn after retrieving
-        // evidence. Give them one explicit, tool-free synthesis chance before
-        // falling back to a deterministic source list.
-        if (allEvidence.length > 0) {
-          if (turnText) messages.push({ role: 'assistant', content: turnText });
-          finalText = await synthesizeFromEvidence(adapter, messages, callbacks, signal);
+      // Zero-evidence anti-hallucination guard: never allow stale training-cutoff
+      // non-existence denials to reach the user when live search returned 0 results.
+      if (searchRequired && allEvidence.length === 0) {
+        if (!finalText || isStaleCutoffDenial(finalText)) {
+          finalText = zeroEvidenceFallbackMessage();
+        } else {
+          const caveat =
+            '\n\n_No live sources were returned for this search, so I could not verify current details. This is not proof that nothing changed._';
+          if (!finalText.includes(caveat.trim())) {
+            finalText += caveat;
+          }
         }
-        if (!finalText) {
-          finalText = fallbackFromEvidence(allEvidence);
+        if (!shouldStreamLive) {
+          callbacks?.onStatus?.('writing');
           callbacks?.onDelta?.(finalText);
         }
-      }
-
-      finalText = ensureSourceList(finalText, allEvidence);
-
-      // A completed search that produced no evidence must not masquerade as a verified answer.
-      if (searchRequired && allEvidence.length === 0) {
-        const caveat = '\n\n_No live sources were returned for this search, so I could not verify current details. This is not proof that nothing changed._';
-        if (!finalText.includes(caveat.trim())) {
-          finalText += caveat;
-          callbacks?.onDelta?.(caveat);
+      } else {
+        const structuredReport = parseVerificationReport(finalText);
+        if (structuredReport) {
+          finalText = formatVerificationTable(structuredReport);
         }
+
+        if (!finalText) {
+          if (allEvidence.length > 0) {
+            if (turnText) messages.push({ role: 'assistant', content: turnText });
+            const synth = await synthesizeFromEvidence(adapter, messages, callbacks, signal, tracer);
+            finalText = synth.text;
+            if (synth.usage) recordUsage(synth.usage, promptChars, finalText.length);
+          }
+          if (!finalText) {
+            finalText = fallbackFromEvidence(allEvidence);
+            callbacks?.onDelta?.(finalText);
+          }
+        }
+
+        finalText = ensureSourceList(finalText, allEvidence);
       }
 
-      const textCitations = extractCitationsFromText(finalText, assistantMessageId, allEvidence);
+      const citeSpan = tracer?.startSpan('citation.validation', 'citation.validation');
+      const { citations: textCitations, decisions } = extractCitationsWithAudit(
+        finalText,
+        assistantMessageId,
+        allEvidence
+      );
       const normalizedSources = normalizeSources(evidenceToSources(allEvidence), assistantMessageId);
+      tracer?.setCitationDecisions(decisions);
+      citeSpan?.end('OK', {
+        acceptedCount: decisions.filter((d) => d.decision === 'accepted').length,
+        rejectedCount: decisions.filter((d) => d.decision === 'rejected').length,
+        sourcesCount: normalizedSources.length,
+      });
+
+      callbacks?.onCheckpoint?.('synthesized', {
+        sourcesCount: normalizedSources.length,
+        citationsCount: textCitations.length,
+      });
 
       return {
         success: true,
@@ -376,6 +619,7 @@ async function executeUnifiedToolLoop(
           model,
           responseId: finalResponseId || `${providerLabel.toLowerCase()}_${Date.now()}`,
           finishReason: finalFinishReason || 'completed',
+          usage: sawRealUsage ? cumulativeUsage : cumulativeUsage,
         },
       };
     }
@@ -389,7 +633,7 @@ async function executeUnifiedToolLoop(
 
     callbacks?.onStatus?.('searching_web');
 
-    // Execute multiple tool calls in parallel to eliminate sequential network latency bottlenecks
+    let roundEvidenceCount = 0;
     const toolExecutions = await Promise.all(
       pendingToolCalls.map(async (tc) => {
         if (tc.name === 'web_search') {
@@ -407,34 +651,125 @@ async function executeUnifiedToolLoop(
               evidence: [],
               boundedEvidence: { error: 'web_search requires a non-empty query.', query },
               isError: false,
-              attemptedSearch: false,
             };
           }
 
           searchCallCount += 1;
-          const evidence = await internalWebSearchTool.execute({
+          const searchSpan = tracer?.startSpan('tool.web_search', 'tool.web_search', {
+            query: query.slice(0, 120),
+            recency: args.recency || 'any',
+          });
+
+          const searchResult = await internalWebSearchTool.executeWithMeta({
             query,
             recency: args.recency,
             maxResults: args.maxResults || 5,
             searchKeys: providerConfig?.searchKeys,
           });
+          const evidence = searchResult.evidence;
+          roundEvidenceCount += evidence.length;
 
-          // Stage 2: Deep Content Extraction for Critical Pages
-          // Fires when top result has no extracted content or only a brief search snippet (< 300 chars)
-          if (evidence.length > 0 && (!evidence[0].extractedContent || evidence[0].extractedContent.length < 300)) {
+          searchSpan?.end(evidence.length > 0 ? 'OK' : 'UNSET', {
+            providerUsed: searchResult.provider,
+            resultCount: evidence.length,
+            attemptsCount: searchResult.attempts.length,
+          });
+
+          // Stage 2: Selective Deep Scrape — pick the best unscraped, scrapable article
+          // (skipping Google News redirects, social/video URLs, and already-scraped pages).
+          let deepScrapeUrlUsed: string | undefined;
+          let deepScrapeLatencyMs: number | undefined;
+          let deepScrapeSucceeded: boolean | undefined;
+
+          const isScrapableArticleUrl = (rawUrl: string): boolean => {
             try {
-              const deepContent = await deepScrapeUrl(
-                evidence[0].url,
-                4000,
-                providerConfig?.searchKeys?.firecrawl
+              const host = new URL(rawUrl).hostname.toLowerCase();
+              return !(
+                host === 'news.google.com' ||
+                host.endsWith('.youtube.com') ||
+                host === 'youtube.com' ||
+                host === 'youtu.be' ||
+                host === 'twitter.com' ||
+                host === 'www.twitter.com' ||
+                host === 'x.com' ||
+                host === 'www.x.com'
               );
-              if (deepContent) {
-                evidence[0].extractedContent = deepContent;
-              }
-            } catch (scrapeErr) {
-              console.warn('Deep scrape fallback failed:', scrapeErr);
+            } catch {
+              return false;
             }
+          };
+
+          const richSnippetCount = evidence.filter(
+            (e) => (e.extractedContent?.length || 0) >= 240 || (e.snippet?.length || 0) >= 180
+          ).length;
+
+          const scrapeTargets = evidence
+            .filter((item) => {
+              const canonical = getCanonicalUrl(item.url);
+              if (scrapedUrls.has(canonical)) return false;
+              if (!isScrapableArticleUrl(item.url)) return false;
+              const len = Math.max(item.extractedContent?.length || 0, item.snippet?.length || 0);
+              return len < 240;
+            })
+            .slice(0, searchResult.provider === 'hn_algolia' ? 2 : 1);
+
+          if (scrapeTargets.length > 0 && richSnippetCount < 3) {
+            await Promise.all(
+              scrapeTargets.map(async (targetItem, idx) => {
+                const canonical = getCanonicalUrl(targetItem.url);
+                scrapedUrls.add(canonical);
+                const scrapeSpan = tracer?.startSpan('tool.deep_scrape', 'tool.deep_scrape', {
+                  url: targetItem.url,
+                });
+                const scrapeStart = Date.now();
+                if (idx === 0) deepScrapeUrlUsed = targetItem.url;
+                try {
+                  const deepContent = await deepScrapeUrl(
+                    targetItem.url,
+                    4000,
+                    providerConfig?.searchKeys?.firecrawl
+                  );
+                  const elapsed = Date.now() - scrapeStart;
+                  if (idx === 0) {
+                    deepScrapeLatencyMs = elapsed;
+                    deepScrapeSucceeded = Boolean(deepContent);
+                  }
+                  if (deepContent) {
+                    targetItem.extractedContent = deepContent;
+                  }
+                  scrapeSpan?.end(deepContent ? 'OK' : 'UNSET', {
+                    extractedChars: deepContent?.length || 0,
+                  });
+                } catch {
+                  if (idx === 0) {
+                    deepScrapeLatencyMs = Date.now() - scrapeStart;
+                    deepScrapeSucceeded = false;
+                  }
+                  scrapeSpan?.end('ERROR');
+                }
+              })
+            );
           }
+
+          tracer?.addSearch({
+            query,
+            recency: args.recency,
+            providerUsed: searchResult.provider,
+            resultCount: evidence.length,
+            latencyMs: searchResult.latencyMs,
+            retrievedUrls: evidence.map((e) => e.url),
+            attempts: searchResult.attempts,
+            deepScrapeUrl: deepScrapeUrlUsed,
+            deepScrapeLatencyMs,
+            deepScrapeSucceeded,
+          });
+
+          const fallbackNote =
+            searchResult.provider === 'wikipedia'
+              ? 'General live web search is currently degraded (DuckDuckGo is bot-gated and no Exa/Firecrawl/Tavily/Brave API key is configured). Only Wikipedia encyclopedia articles are available — do NOT loop with site: queries or repeated pricing searches; answer concisely from verified facts or state what could not be confirmed.'
+              : searchResult.provider === 'google_news_rss'
+              ? 'Results come from Google News headlines because general web search is unavailable without a search API key (Exa/Firecrawl/Tavily/Brave). Cite only facts explicitly stated in the headlines/snippets.'
+              : undefined;
 
           return {
             tc,
@@ -443,33 +778,38 @@ async function executeUnifiedToolLoop(
               evidence.length > 0
                 ? {
                     query,
+                    provider: searchResult.provider,
+                    ...(fallbackNote ? { note: fallbackNote } : {}),
                     resultCount: evidence.length,
-                    results: evidence.map((e) => ({
-                      title: e.title,
-                      url: e.url,
-                      snippet: e.snippet?.slice(0, 400),
-                      publishedAt: e.publishedAt,
-                      extractedContent: e.extractedContent?.slice(0, 2500),
-                    })),
+                    results: evidence
+                      .slice(0, isCompactBudgetProvider ? 4 : 5)
+                      .map((e) => ({
+                        title: e.title,
+                        url: e.url,
+                        snippet: e.snippet?.slice(0, isCompactBudgetProvider ? 260 : 400),
+                        publishedAt: e.publishedAt,
+                        extractedContent: e.extractedContent?.slice(
+                          0,
+                          isCompactBudgetProvider ? 1000 : 2200
+                        ),
+                      })),
                   }
                 : {
                     query,
                     resultCount: 0,
                     error:
-                      'No search results were returned. Do not treat this as evidence that nothing changed. Try a different query or state the limitation.',
+                      'Live web search returned 0 relevant results. NEVER claim a product, model, or price does not exist based on training data. Either retry once with a concise query (avoid site: operators when no search API key is set), or explicitly state that live verification could not retrieve sources.',
                   },
             isError: false,
-            attemptedSearch: true,
-          };
-        } else {
-          return {
-            tc,
-            evidence: [],
-            boundedEvidence: null,
-            isError: true,
-            attemptedSearch: false,
           };
         }
+
+        return {
+          tc,
+          evidence: [],
+          boundedEvidence: null,
+          isError: true,
+        };
       })
     );
 
@@ -491,6 +831,21 @@ async function executeUnifiedToolLoop(
         });
       }
     }
+
+    callbacks?.onCheckpoint?.('searched_web', {
+      searchCallCount,
+      evidenceCount: allEvidence.length,
+      urls: allEvidence.slice(0, 10).map((e) => e.url),
+    });
+
+    // Fail fast if live search returns 0 results across 2 consecutive rounds:
+    // prevents burning 4-5 LLM turns and minutes of user wait time when search is offline.
+    if (roundEvidenceCount === 0 && allEvidence.length === 0) {
+      zeroEvidenceSearchRounds += 1;
+      if (zeroEvidenceSearchRounds >= 2) {
+        break;
+      }
+    }
   }
 
   // Never synthesize a volatile answer without any live evidence.
@@ -507,12 +862,35 @@ async function executeUnifiedToolLoop(
         model,
         responseId: finalResponseId || `${providerLabel.toLowerCase()}_${Date.now()}`,
         finishReason: 'search_not_completed',
+        usage: cumulativeUsage,
       },
     };
   }
 
-  // Max iterations reached with tool calls -> force final synthesis turn without tools
-  let finalText = await synthesizeFromEvidence(adapter, messages, callbacks, signal);
+  if (searchRequired && allEvidence.length === 0) {
+    const text = zeroEvidenceFallbackMessage();
+    callbacks?.onStatus?.('writing');
+    callbacks?.onDelta?.(text);
+    return {
+      success: true,
+      normalized: {
+        text,
+        citations: [],
+        sources: [],
+        model,
+        responseId: finalResponseId || `${providerLabel.toLowerCase()}_${Date.now()}`,
+        finishReason: 'no_live_evidence',
+        usage: cumulativeUsage,
+      },
+    };
+  }
+
+  // Max iterations reached with evidence -> force final synthesis turn without tools
+  const synth = await synthesizeFromEvidence(adapter, messages, callbacks, signal, tracer);
+  let finalText = synth.text;
+  if (synth.usage) {
+    recordUsage(synth.usage, 0, finalText.length);
+  }
   const structuredReport = parseVerificationReport(finalText);
   if (structuredReport) {
     finalText = formatVerificationTable(structuredReport);
@@ -525,16 +903,19 @@ async function executeUnifiedToolLoop(
 
   finalText = ensureSourceList(finalText, allEvidence);
 
-  if (searchRequired && allEvidence.length === 0) {
-    const caveat = '\n\n_No live sources were returned for this search, so I could not verify current details. This is not proof that nothing changed._';
-    if (!finalText.includes(caveat.trim())) {
-      finalText += caveat;
-      callbacks?.onDelta?.(caveat);
-    }
-  }
-
-  const textCitations = extractCitationsFromText(finalText, assistantMessageId, allEvidence);
+  const citeSpan = tracer?.startSpan('citation.validation', 'citation.validation');
+  const { citations: textCitations, decisions } = extractCitationsWithAudit(
+    finalText,
+    assistantMessageId,
+    allEvidence
+  );
   const normalizedSources = normalizeSources(evidenceToSources(allEvidence), assistantMessageId);
+  tracer?.setCitationDecisions(decisions);
+  citeSpan?.end('OK', {
+    acceptedCount: decisions.filter((d) => d.decision === 'accepted').length,
+    rejectedCount: decisions.filter((d) => d.decision === 'rejected').length,
+    sourcesCount: normalizedSources.length,
+  });
 
   return {
     success: true,
@@ -545,6 +926,7 @@ async function executeUnifiedToolLoop(
       model,
       responseId: finalResponseId || `${providerLabel.toLowerCase()}_${Date.now()}`,
       finishReason: 'completed',
+      usage: cumulativeUsage,
     },
   };
 }
@@ -552,7 +934,11 @@ async function executeUnifiedToolLoop(
 // ---------------------------------------------------------------------------
 // Error Handling
 // ---------------------------------------------------------------------------
-function handleProviderError(err: any, providerLabel: string, signal?: AbortSignal): AgentRunResult {
+export function handleProviderError(
+  err: any,
+  providerLabel: string,
+  signal?: AbortSignal
+): AgentRunResult {
   if (err?.name === 'AbortError' || signal?.aborted) {
     return {
       success: false,
@@ -563,8 +949,31 @@ function handleProviderError(err: any, providerLabel: string, signal?: AbortSign
   }
 
   const status = err?.status || err?.statusCode;
-  const rawMsg = err?.message || err?.error?.message || `An error occurred while contacting ${providerLabel}.`;
-  const msg = scrubSensitiveStrings(rawMsg);
+  const rawMsg =
+    err?.message || err?.error?.message || `An error occurred while contacting ${providerLabel}.`;
+  // Scrub secrets, internal provider organization IDs, and billing upsell URLs
+  const msg = scrubSensitiveStrings(rawMsg)
+    .replace(/\s*in organization\s+`?org_[a-zA-Z0-9_-]+`?/gi, '')
+    .replace(/\s*Need more tokens\?.*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (
+    status === 413 ||
+    /\b413\b/.test(msg) ||
+    /request too large|tokens per minute|itpm|context_length_exceeded/i.test(msg)
+  ) {
+    const limitMatch = msg.match(/Limit\s+(\d+)[,\s]+Requested\s+(\d+)/i);
+    const detail = limitMatch
+      ? `input (${Number(limitMatch[2]).toLocaleString()} tokens) exceeded the model's ${Number(limitMatch[1]).toLocaleString()} tokens/min limit`
+      : 'the prompt and search context exceeded the model token limit';
+    return {
+      success: false,
+      errorCode: 'REQUEST_TOO_LARGE',
+      errorMessage: `${providerLabel} rejected the request: ${detail}. Switch to a higher-limit model or retry.`,
+      retryable: true,
+    };
+  }
 
   if (
     status === 401 ||
@@ -573,10 +982,14 @@ function handleProviderError(err: any, providerLabel: string, signal?: AbortSign
     msg.includes('unauthorized') ||
     msg.includes('User not found')
   ) {
+    const openRouterHint =
+      providerLabel === 'OPENROUTER' && /missing authentication header/i.test(msg)
+        ? ' OpenRouter returns this when the saved key is missing the "sk-or-v1-" prefix or is malformed — remove and re-paste your sk-or-v1-... key in Provider Settings.'
+        : ` Please check your ${providerLabel} key in Provider Settings.`;
     return {
       success: false,
       errorCode: 'AUTHENTICATION_FAILED',
-      errorMessage: `${providerLabel} authentication failed (${status || 401}): ${msg}. Please check your ${providerLabel} key in Provider Settings.`,
+      errorMessage: `${providerLabel} authentication failed (${status || 401}): ${msg}.${openRouterHint}`,
       retryable: false,
     };
   }

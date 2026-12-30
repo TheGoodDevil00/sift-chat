@@ -73,10 +73,10 @@ async function executeDeepScrape(
       body: JSON.stringify({
         url,
         formats: ['markdown'],
-        waitFor: 2000, // wait 2s for JS rendering
-        timeout: 10000,
+        waitFor: 1000,
+        timeout: 6500,
       }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(8000),
     });
 
     if (!res.ok) {
@@ -136,7 +136,7 @@ async function plainFetchExtract(url: string, maxChars: number): Promise<string 
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
       },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(4500),
     });
     if (!res || !res.ok) return null;
 

@@ -57,11 +57,17 @@ export class CohereAdapter implements ProviderAdapter {
       },
     }));
 
-    const stream = await this.client.chatStream({
-      model: this.model,
-      messages: formattedMessages,
-      tools: cohereTools,
-    });
+    const stream = await this.client.chatStream(
+      {
+        model: this.model,
+        messages: formattedMessages,
+        tools: cohereTools,
+      },
+      {
+        timeoutInSeconds: 45,
+        abortSignal: signal,
+      }
+    );
 
     const toolCalls: any[] = [];
 
@@ -96,9 +102,17 @@ export class CohereAdapter implements ProviderAdapter {
             };
           }
         }
+        const tokens = (chunk as any).delta?.usage?.tokens;
         yield {
           type: 'done',
           finishReason: (chunk as any).delta?.finish_reason || 'completed',
+          usage: tokens
+            ? {
+                inputTokens: tokens.input_tokens || 0,
+                outputTokens: tokens.output_tokens || 0,
+                totalTokens: (tokens.input_tokens || 0) + (tokens.output_tokens || 0),
+              }
+            : undefined,
         };
       }
     }
