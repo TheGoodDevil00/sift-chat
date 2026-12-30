@@ -1,0 +1,82 @@
+[
+  {
+    "id": "int-01-change-monitoring",
+    "name": "Change monitoring since named day requires live search",
+    "severity": "critical",
+    "kind": "intent",
+    "prompt": "On Monday we shortlisted 5 CRM tools. Has any of them changed pricing or shipped something big since?",
+    "hasHistoricalDate": true,
+    "expected": {
+      "intent": "change_monitoring",
+      "requiresSearch": true
+    }
+  },
+  {
+    "id": "int-02-freshness-check",
+    "name": "Freshness verification on prior answer requires live search",
+    "severity": "critical",
+    "kind": "intent",
+    "prompt": "What did I ask you on 3 November? Is your answer still correct today?",
+    "hasHistoricalDate": true,
+    "expected": {
+      "intent": "freshness_check",
+      "requiresSearch": true
+    }
+  },
+  {
+    "id": "int-03-recall-only",
+    "name": "Pure historical recall does not force unnecessary web search",
+    "severity": "high",
+    "kind": "intent",
+    "prompt": "What did I ask you on 3 November?",
+    "hasHistoricalDate": true,
+    "expected": {
+      "intent": "conversation_recall",
+      "requiresSearch": false
+    }
+  },
+  {
+    "id": "int-04-stable-concept",
+    "name": "Stable conceptual question does not trigger web search",
+    "severity": "high",
+    "kind": "intent",
+    "prompt": "Explain the difference between a primary key and an index.",
+    "hasHistoricalDate": false,
+    "expected": {
+      "intent": "general_chat",
+      "requiresSearch": false
+    }
+  },
+  {
+    "id": "int-05-current-pricing-lookup",
+    "name": "Direct API pricing lookup classifies as current_research with mandatory search",
+    "severity": "critical",
+    "kind": "intent",
+    "prompt": "Can you please look up API pricing for a frontier reasoning model?",
+    "hasHistoricalDate": false,
+    "expected": {
+      "intent": "current_research",
+      "requiresSearch": true
+    }
+  },
+  {
+    "id": "pol-01-stale-cutoff-denial-blocked",
+    "name": "Zero-evidence guard blocks stale training-cutoff non-existence denials",
+    "severity": "critical",
+    "kind": "stale_cutoff_guard",
+    "modelDraft": "Model Status: Could not be verified. The official lineup currently features series 1.0, 1.5, and 2.0. There is no evidence of a model named Example-4-X, and no pricing data exists for this model name.",
+    "expected": {
+      "shouldBlock": true
+    }
+  },
+  {
+    "id": "pol-02-honest-unverified-allowed",
+    "name": "Zero-evidence guard allows honest unverified limitation messages",
+    "severity": "high",
+    "kind": "stale_cutoff_guard",
+    "modelDraft": "Live web search returned no sources for this pricing lookup right now, so I cannot confirm the current rate without guessing.",
+    "expected": {
+      "shouldBlock": false
+    }
+  }
+]

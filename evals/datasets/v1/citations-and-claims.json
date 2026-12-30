@@ -1,0 +1,100 @@
+[
+  {
+    "id": "cit-01-strict-url-grounding",
+    "name": "Accepts consulted URLs and rejects fabricated URLs + same-domain unconsulted pages",
+    "severity": "critical",
+    "kind": "citation_grounding",
+    "responseText": "Supabase Pro is $25/mo ([Supabase Pricing](https://supabase.com/pricing)). Also see https://supabase.com/enterprise and https://invented-source.example/pricing.",
+    "consultedEvidence": [
+      { "url": "https://supabase.com/pricing", "title": "Supabase Pricing" }
+    ],
+    "expected": {
+      "acceptedCount": 1,
+      "rejectedCount": 2
+    }
+  },
+  {
+    "id": "cit-02-zero-evidence-drops-all",
+    "name": "Drops all citations when no live evidence was consulted",
+    "severity": "critical",
+    "kind": "citation_grounding",
+    "responseText": "HubSpot Starter is $20/mo per [HubSpot](https://hubspot.com/pricing).",
+    "consultedEvidence": [],
+    "expected": {
+      "acceptedCount": 0,
+      "rejectedCount": 1
+    }
+  },
+  {
+    "id": "clm-01-supported-pricing",
+    "name": "Human-labelled SUPPORTED: price and tier match retrieved passage",
+    "severity": "critical",
+    "kind": "claim_verification",
+    "responseText": "Supabase Pro costs $25/month base including compute credits ([Supabase Pricing](https://supabase.com/pricing)).",
+    "sources": [
+      {
+        "url": "https://supabase.com/pricing",
+        "title": "Supabase Pricing",
+        "evidenceText": "Supabase Pro plan starts at $25/month base and includes monthly compute credits, 8GB database size, and daily backups."
+      }
+    ],
+    "expected": {
+      "overallState": "SUPPORTED",
+      "minSupportedCount": 1
+    }
+  },
+  {
+    "id": "clm-02-contradicted-price",
+    "name": "Human-labelled CONTRADICTED: model claims wrong price against official passage",
+    "severity": "critical",
+    "kind": "claim_verification",
+    "responseText": "HubSpot Sales Hub Starter costs $50/seat/month ([HubSpot Pricing](https://hubspot.com/pricing)).",
+    "sources": [
+      {
+        "url": "https://hubspot.com/pricing",
+        "title": "HubSpot Pricing",
+        "evidenceText": "HubSpot Sales Hub Starter starts at $20/seat/month billed annually with email tracking and deal pipelines."
+      }
+    ],
+    "expected": {
+      "overallState": "CONTRADICTED",
+      "minContradictedCount": 1
+    }
+  },
+  {
+    "id": "clm-03-contradicted-free-tier-polarity",
+    "name": "Human-labelled CONTRADICTED: model claims free tier available when source says not available",
+    "severity": "high",
+    "kind": "claim_verification",
+    "responseText": "Gemini Carbon is available on the free tier for developers ([Google AI Studio Pricing](https://aistudio.google.com/docs/pricing)).",
+    "sources": [
+      {
+        "url": "https://aistudio.google.com/docs/pricing",
+        "title": "Gemini API Pricing",
+        "evidenceText": "Gemini Carbon is not available on the Free tier. Paid tier pricing is $4.00 per 1M input tokens and $20.00 per 1M output tokens."
+      }
+    ],
+    "expected": {
+      "overallState": "CONTRADICTED",
+      "minContradictedCount": 1
+    }
+  },
+  {
+    "id": "clm-04-insufficient-evidence",
+    "name": "Human-labelled INSUFFICIENT: source page does not establish claimed SLA or price",
+    "severity": "high",
+    "kind": "claim_verification",
+    "responseText": "AcmeDB Enterprise guarantees a 99.999% uptime SLA and costs $499/month ([Acme Blog](https://acmedb.example/blog)).",
+    "sources": [
+      {
+        "url": "https://acmedb.example/blog",
+        "title": "AcmeDB Engineering Blog",
+        "evidenceText": "AcmeDB announced improved query planning and dark mode support in its latest web console update."
+      }
+    ],
+    "expected": {
+      "overallState": "INSUFFICIENT",
+      "minInsufficientCount": 1
+    }
+  }
+]

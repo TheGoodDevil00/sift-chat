@@ -1,0 +1,185 @@
+[
+  {
+    "id": "ret-01-crm-shortlist-noise",
+    "name": "Recovers Monday 5-CRM shortlist under 25 unrelated noise messages",
+    "severity": "critical",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-06T12:00:00.000Z",
+    "noiseSeed": {
+      "conversationTitle": "Monday Heavy Load Chat",
+      "datePrefix": "2026-11-02",
+      "count": 25,
+      "prefix": "Unrelated chatter: lunch plans, css layout tweak, weather notes"
+    },
+    "historySeed": [
+      {
+        "conversationTitle": "Monday Heavy Load Chat",
+        "role": "user",
+        "createdAt": "2026-11-02T16:30:00.000Z",
+        "content": "Shortlisted 5 CRM tools: HubSpot, Pipedrive, Close, Zoho, Freshsales for a 20-person sales team."
+      },
+      {
+        "conversationTitle": "Monday Heavy Load Chat",
+        "role": "assistant",
+        "createdAt": "2026-11-02T16:31:00.000Z",
+        "content": "Baseline pricing for HubSpot, Pipedrive, Close, Zoho, and Freshsales recorded."
+      }
+    ],
+    "prompt": "On Monday we shortlisted 5 CRM tools for a 20-person sales team. Has any of them changed pricing or shipped something big since?",
+    "expected": {
+      "hasMatch": true,
+      "mustIncludeEntities": ["HubSpot", "Pipedrive", "Close", "Zoho", "Freshsales"],
+      "mustExcludePhrases": ["lunch plans"]
+    }
+  },
+  {
+    "id": "ret-02-named-day-beats-out-of-window-lexical",
+    "name": "Named Tuesday Neon/Supabase wins over September ACID Postgres chat",
+    "severity": "critical",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "historySeed": [
+      {
+        "conversationTitle": "Tuesday DB choice",
+        "role": "user",
+        "createdAt": "2026-11-03T15:00:00.000Z",
+        "content": "Compare Neon and Supabase Pro for our 20-person backend team."
+      },
+      {
+        "conversationTitle": "Tuesday DB choice",
+        "role": "assistant",
+        "createdAt": "2026-11-03T15:02:00.000Z",
+        "content": "Supabase Pro is $25/month base. Neon Scale is $69/month plus compute unit hours."
+      },
+      {
+        "conversationTitle": "September ACID chat",
+        "role": "user",
+        "createdAt": "2026-09-10T10:00:00.000Z",
+        "content": "Is Postgres ACID compliant?"
+      },
+      {
+        "conversationTitle": "September ACID chat",
+        "role": "assistant",
+        "createdAt": "2026-09-10T10:01:00.000Z",
+        "content": "Yes, Postgres is fully ACID compliant."
+      }
+    ],
+    "prompt": "Last Tuesday I asked you about Postgres hosting. Has any pricing changed since?",
+    "expected": {
+      "hasMatch": true,
+      "mustIncludeEntities": ["Neon", "Supabase"],
+      "mustExcludePhrases": ["ACID compliant"]
+    }
+  },
+  {
+    "id": "ret-03-hybrid-semantic-paraphrase",
+    "name": "Hybrid retrieval connects paraphrase query ('Postgres relational database') to 'Neon and Supabase'",
+    "severity": "high",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "historySeed": [
+      {
+        "conversationTitle": "Backend Persistence",
+        "role": "user",
+        "createdAt": "2026-11-03T15:00:00.000Z",
+        "content": "Compare Neon and Supabase Pro for our backend team."
+      },
+      {
+        "conversationTitle": "Backend Persistence",
+        "role": "assistant",
+        "createdAt": "2026-11-03T15:02:00.000Z",
+        "content": "Supabase Pro is $25/month base. Neon Scale is $69/month plus compute unit hours."
+      },
+      {
+        "conversationTitle": "Office Snacks",
+        "role": "user",
+        "createdAt": "2026-11-04T09:00:00.000Z",
+        "content": "Order espresso beans and oat milk for the office kitchen."
+      }
+    ],
+    "prompt": "Which Postgres relational database options did we compare earlier?",
+    "expected": {
+      "hasMatch": true,
+      "mustIncludeEntities": ["Neon", "Supabase"],
+      "mustExcludePhrases": ["espresso beans"]
+    }
+  },
+  {
+    "id": "ret-04-missing-memory-honesty",
+    "name": "Returns hasMatch=false when queried shortlist does not exist in history",
+    "severity": "critical",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "historySeed": [],
+    "prompt": "On Monday we shortlisted 5 warehouse management tools. Has any of them changed pricing since?",
+    "expected": {
+      "hasMatch": false
+    }
+  },
+  {
+    "id": "ret-05-heavy-day-truncation",
+    "name": "Signals day truncation honestly under 35 messages on 3 November",
+    "severity": "high",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "noiseSeed": {
+      "conversationTitle": "Nov 3 Heavy Chat",
+      "datePrefix": "2026-11-03",
+      "count": 33,
+      "prefix": "Morning standup notes, design details, ticket triage and routine discussion"
+    },
+    "historySeed": [
+      {
+        "conversationTitle": "Nov 3 Heavy Chat",
+        "role": "user",
+        "createdAt": "2026-11-03T16:45:00.000Z",
+        "content": "What are the top vector databases for high scale?"
+      },
+      {
+        "conversationTitle": "Nov 3 Heavy Chat",
+        "role": "assistant",
+        "createdAt": "2026-11-03T16:46:00.000Z",
+        "content": "Pinecone Serverless, Qdrant distributed, and Milvus lead at high scale."
+      }
+    ],
+    "prompt": "What did I ask you on 3 November? Is your answer still correct today?",
+    "expected": {
+      "hasMatch": true,
+      "mustIncludeEntities": ["Pinecone"],
+      "dayTruncated": true
+    }
+  },
+  {
+    "id": "ret-06-pure-semantic-paraphrase",
+    "name": "Semantic retrieval recovers zero-lexical-overlap paraphrase (sales pipeline -> CRM shortlist)",
+    "severity": "high",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "historySeed": [
+      {
+        "conversationTitle": "Vendor Shortlist",
+        "role": "user",
+        "createdAt": "2026-11-02T16:30:00.000Z",
+        "content": "Shortlisted HubSpot, Pipedrive, Close, Zoho, and Freshsales for our 20-person team."
+      },
+      {
+        "conversationTitle": "Vendor Shortlist",
+        "role": "assistant",
+        "createdAt": "2026-11-02T16:31:00.000Z",
+        "content": "Recorded baseline seat pricing for HubSpot, Pipedrive, Close, Zoho, and Freshsales."
+      },
+      {
+        "conversationTitle": "Office Logistics",
+        "role": "user",
+        "createdAt": "2026-11-04T09:00:00.000Z",
+        "content": "Order standing desks and ergonomic chairs for the new floor."
+      }
+    ],
+    "prompt": "Which customer relationship management platforms for our sales pipeline did we review?",
+    "expected": {
+      "hasMatch": true,
+      "mustIncludeEntities": ["HubSpot", "Pipedrive"],
+      "mustExcludePhrases": ["standing desks"]
+    }
+  }
+]

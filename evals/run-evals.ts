@@ -1,207 +1,136 @@
 import fs from 'fs';
 import path from 'path';
-import Database from 'better-sqlite3';
-import { runMigrations } from '../src/lib/db/migrations';
-import { createConversation } from '../src/lib/db/repositories/conversations';
-import { insertMessage } from '../src/lib/db/repositories/messages';
-import { retrieveRelevantHistory } from '../src/lib/history/retrieve';
-import { classifyIntent } from '../src/lib/agent/intent';
-import { buildAgentInput } from '../src/lib/agent/input-builder';
+import { runEvaluationSuite } from '../src/lib/evals/runner';
+import { writeEvalReports } from '../src/lib/evals/report';
+import type { RetrievalMode } from '../src/lib/history/retrieve';
 
-async function runEvals() {
-  console.log('====================================================');
-  console.log('       SIFT CORE EVALUATION SUITE REPORT            ');
-  console.log('====================================================\n');
-
-  const casesPath = path.resolve(process.cwd(), 'evals/cases.json');
-  const testCases = JSON.parse(fs.readFileSync(casesPath, 'utf8'));
-
-  let passedCount = 0;
-
-  for (const tc of testCases) {
-    const db = new Database(':memory:');
-    db.pragma('foreign_keys = ON');
-    runMigrations(db);
-
-    // 1. Seed historical conversations
-    const convMap = new Map<string, string>();
-    for (const seed of tc.historySeed) {
-      if (!convMap.has(seed.conversationTitle)) {
-        const conv = createConversation(
-          { title: seed.conversationTitle, timezone: tc.timezone },
-          db
-        );
-        convMap.set(seed.conversationTitle, conv.id);
+function parseArgs(argv: string[]) {
+  const args: Record<string, string> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (token.startsWith('--')) {
+      const key = token.slice(2);
+      const next = argv[i + 1];
+      if (next && !next.startsWith('--')) {
+        args[key] = next;
+        i++;
+      } else {
+        args[key] = 'true';
       }
-      const conversationId = convMap.get(seed.conversationTitle)!;
-      insertMessage(
-        {
-          conversation_id: conversationId,
-          role: seed.role,
-          content: seed.content,
-          created_at: seed.createdAt,
-        },
-        db
-      );
     }
+  }
+  return args;
+}
 
-    // 2. Execute retrieval & intent classification
-    const refDate = new Date(tc.referenceDate);
-    const history = retrieveRelevantHistory(
-      tc.prompt,
-      tc.timezone,
-      null,
-      null,
-      refDate,
-      db
-    );
-    const { intent, requiresSearch } = classifyIntent(
-      tc.prompt,
-      history.temporal.hasDate
-    );
-    const agentInput = buildAgentInput({
-      userMessage: tc.prompt,
-      userTimezone: tc.timezone,
-      referenceDate: refDate,
-      recentMessages: [],
-      historicalExcerpts: history.excerpts,
-      temporal: history.temporal,
-      requiresSearch,
-      confidence: history.confidence,
-      missingTopicExplanation: history.missingTopicExplanation,
-    });
+function pct(n: number): string {
+  return `${(n * 100).toFixed(1)}%`;
+}
 
-    // 3. Verification checks
-    const historyOk = history.hasMatch === tc.expectedHistoryHit;
-    const intentOk = intent === tc.expectedIntent;
-    const searchOk = requiresSearch === tc.expectedSearch;
-    const budgetOk = history.totalTokensUsed <= 1200;
+function deltaPct(n: number | undefined): string {
+  if (n === undefined) return '';
+  const sign = n >= 0 ? '+' : '';
+  return ` (${sign}${(n * 100).toFixed(1)}%)`;
+}
 
-    let entitiesOk = true;
-    if (tc.expectedHistoricalEntities && tc.expectedHistoricalEntities.length > 0) {
-      const allText = history.excerpts.map((e) => e.content).join(' ').toLowerCase();
-      entitiesOk = tc.expectedHistoricalEntities.every((e: string) =>
-        allText.includes(e.toLowerCase())
-      );
-    }
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const datasetVersion = args.dataset || 'v1';
+  const retrievalMode: RetrievalMode =
+    args.mode === 'lexical' ? 'lexical' : 'hybrid';
+  const siftVersion = args.version || (retrievalMode === 'lexical' ? 'v1-lexical' : 'v2-hybrid');
+  const outputDir = path.resolve(process.cwd(), args.out || 'evals/reports');
 
-    let honestyOk = true;
-    if (!tc.expectedHistoryHit && history.temporal.hasDate) {
-      const promptText = agentInput.inputItems.map((i) => i.content).join(' ');
-      honestyOk = promptText.includes('could not find') || promptText.includes('No historical conversation');
-    }
+  const defaultBaseline = path.resolve(
+    process.cwd(),
+    'evals/baselines/v1-lexical-baseline.json'
+  );
+  const baselinePath =
+    args.baseline === 'none'
+      ? undefined
+      : args.baseline
+        ? path.resolve(process.cwd(), args.baseline)
+        : !args['save-baseline'] && fs.existsSync(defaultBaseline)
+          ? defaultBaseline
+          : undefined;
 
-    const testPassed = historyOk && intentOk && searchOk && entitiesOk && budgetOk && honestyOk;
-    if (testPassed) passedCount++;
+  const report = runEvaluationSuite({
+    datasetVersion,
+    siftVersion,
+    retrievalMode,
+    baselinePath,
+  });
 
-    console.log(`[${testPassed ? 'PASS' : 'FAIL'}] ${tc.id}: ${tc.name}`);
-    console.log(`  Prompt: "${tc.prompt}"`);
-    console.log(`  Resolved Temporal: ${history.temporal.resolvedDisplay || 'None'}`);
-    console.log(`  Intent: ${intent} (expected: ${tc.expectedIntent}) -> ${intentOk ? 'VERIFIED' : 'FAILED'}`);
-    console.log(`  Search Policy: ${requiresSearch ? 'REQUIRED' : 'NO SEARCH'} (expected: ${tc.expectedSearch ? 'REQUIRED' : 'NO SEARCH'}) -> ${searchOk ? 'VERIFIED' : 'FAILED'}`);
-    console.log(`  History Hits: ${history.excerpts.length} messages (expected hit: ${tc.expectedHistoryHit}) -> ${historyOk ? 'VERIFIED' : 'FAILED'}`);
-    console.log(`  Context Budget: ${history.totalTokensUsed} tokens (budget: <=1200) -> ${budgetOk ? 'VERIFIED' : 'OVERFLOW'}`);
-    if (tc.expectedHistoricalEntities && tc.expectedHistoricalEntities.length > 0) {
-      console.log(`  Entities Verified: [${tc.expectedHistoricalEntities.join(', ')}] -> ${entitiesOk ? 'ALL RECOVERED' : 'INCOMPLETE'}`);
-    }
-    if (!tc.expectedHistoryHit && history.temporal.hasDate) {
-      console.log(`  Honest Fallback Prompt Injection -> ${honestyOk ? 'VERIFIED' : 'MISSING'}`);
-    }
-    console.log('  Assertions:');
-    console.log(`    ${historyOk ? '✓' : '✗'} History match status matches expectation`);
-    console.log(`    ${entitiesOk ? '✓' : '✗'} Target historical entity recovery`);
-    console.log(`    ${intentOk ? '✓' : '✗'} Deterministic intent classification`);
-    console.log(`    ${searchOk ? '✓' : '✗'} Volatility/freshness search requirement`);
-    console.log(`    ${budgetOk ? '✓' : '✗'} Token budget bounding (<=1200 tokens)`);
-    console.log('');
-
-    db.close();
+  if (args['save-baseline']) {
+    const savePath = path.resolve(process.cwd(), args['save-baseline']);
+    fs.mkdirSync(path.dirname(savePath), { recursive: true });
+    fs.writeFileSync(savePath, JSON.stringify(report, null, 2) + '\n');
+    console.log(`Saved evaluation baseline to ${savePath}`);
   }
 
-  // 4. Test Flagship Load Scenario: 25 noise messages on Monday followed by CRM shortlist
-  const loadDb = new Database(':memory:');
-  loadDb.pragma('foreign_keys = ON');
-  runMigrations(loadDb);
+  const paths = writeEvalReports(report, outputDir);
 
-  const loadConv = createConversation({ title: 'Monday Heavy Load Chat' }, loadDb);
-  for (let i = 1; i <= 25; i++) {
-    const minute = i < 10 ? `0${i}` : `${i}`;
-    insertMessage(
-      {
-        conversation_id: loadConv.id,
-        role: i % 2 === 1 ? 'user' : 'assistant',
-        content: `Unrelated chatter #${i}: lunch plans, css layout tweak, weather notes ${i}.`,
-        created_at: `2026-11-02T09:${minute}:00.000Z`,
-      },
-      loadDb
+  console.log('==============================================================');
+  console.log(` SIFT EVALUATION & REGRESSION REPORT (${report.siftVersion})`);
+  console.log('==============================================================');
+  console.log(
+    `Dataset: ${report.datasetVersion} | Retrieval: ${report.retrievalMode} | Prompt: ${report.promptVersion}`
+  );
+  console.log(
+    `Overall: ${report.passedCases}/${report.totalCases} passed (${pct(report.metrics.overallPassRate)})${deltaPct(report.diff?.metricDeltas.overallPassRate)}\n`
+  );
+
+  const m = report.metrics;
+  const d = report.diff?.metricDeltas;
+  console.log('Core Metrics:');
+  console.log(`  Temporal Resolution Accuracy : ${pct(m.temporalResolutionAccuracy)}${deltaPct(d?.temporalResolutionAccuracy)}`);
+  console.log(`  Search Policy Compliance     : ${pct(m.searchPolicyCompliance)}${deltaPct(d?.searchPolicyCompliance)}`);
+  console.log(`  History Retrieval Precision  : ${pct(m.historyRetrievalPrecision)}${deltaPct(d?.historyRetrievalPrecision)}`);
+  console.log(`  Citation Validity            : ${pct(m.citationValidity)}${deltaPct(d?.citationValidity)}`);
+  console.log(`  Claim Evidence-Support Rate  : ${pct(m.citationEvidenceSupportRate)}${deltaPct(d?.citationEvidenceSupportRate)}`);
+  console.log(`  Answer Factuality            : ${pct(m.answerFactuality)}`);
+  console.log(`  Provider Failure Rate        : ${pct(m.providerFailureRate)}`);
+
+  if (report.diff) {
+    console.log(
+      `\nBaseline Diff vs ${report.diff.baselineVersion}: +${report.diff.improvements.length} improvements, ${report.diff.regressions.length} regressions`
     );
+    for (const imp of report.diff.improvements) {
+      console.log(`  [IMPROVED]  ${imp.id} (${imp.category}): ${imp.name}`);
+    }
+    for (const reg of report.diff.regressions) {
+      console.log(`  [REGRESSED] ${reg.id} (${reg.category}, ${reg.severity}): ${reg.name}`);
+    }
   }
-  insertMessage(
-    {
-      conversation_id: loadConv.id,
-      role: 'user',
-      content: 'shortlisted 5 CRM tools: HubSpot, Pipedrive, Close, Zoho, Freshsales for a 20-person sales team',
-      created_at: '2026-11-02T16:30:00.000Z',
-    },
-    loadDb
-  );
-  insertMessage(
-    {
-      conversation_id: loadConv.id,
-      role: 'assistant',
-      content: 'Here is the shortlist for the 20-person sales team: HubSpot, Pipedrive, Close, Zoho, Freshsales.',
-      created_at: '2026-11-02T16:31:00.000Z',
-    },
-    loadDb
-  );
 
-  const flagshipPrompt = 'On Monday we shortlisted 5 CRM tools for a 20-person sales team. Has any of them changed pricing or shipped something big since?';
-  const flagshipRefDate = new Date('2026-11-06T12:00:00.000Z');
-  const flagshipHistory = retrieveRelevantHistory(
-    flagshipPrompt,
-    'UTC',
-    null,
-    null,
-    flagshipRefDate,
-    loadDb
-  );
+  console.log('\nBy Category:');
+  for (const [cat, stats] of Object.entries(report.byCategory)) {
+    console.log(`  ${cat.padEnd(24)} ${String(stats.passed).padStart(2)}/${String(stats.total).padEnd(2)} (${pct(stats.passRate)})`);
+  }
 
-  const hasShortlist = flagshipHistory.excerpts.some((e) =>
-    e.content.includes('HubSpot, Pipedrive, Close, Zoho, Freshsales')
-  );
-  const noiseExcerpts = flagshipHistory.excerpts.filter((e) =>
-    e.content.includes('lunch plans')
-  ).length;
-  const flagshipBudgetOk = flagshipHistory.totalTokensUsed <= 1200;
-  const flagshipPassed = hasShortlist && noiseExcerpts === 0 && flagshipBudgetOk && flagshipHistory.confidence === 'high';
+  const failures = report.cases.filter((c) => !c.passed);
+  if (failures.length > 0) {
+    console.log('\nUnresolved Failures:');
+    for (const f of failures) {
+      const reasons = f.assertions
+        .filter((a) => !a.passed)
+        .map((a) => `${a.name} [exp=${a.expected}, got=${a.actual}]`)
+        .join('; ');
+      console.log(`  [FAIL] ${f.id} (${f.severity}): ${f.name} -> ${reasons}`);
+    }
+  }
 
-  if (flagshipPassed) passedCount++;
+  console.log('\nReports written:');
+  console.log(`  JSON     : ${paths.jsonPath}`);
+  console.log(`  Markdown : ${paths.markdownPath}`);
+  console.log(`  HTML     : ${paths.htmlPath}`);
+  console.log('==============================================================\n');
 
-  console.log(`[${flagshipPassed ? 'PASS' : 'FAIL'}] eval-flagship-load: Realistic Load Under 25 Noise Messages`);
-  console.log(`  Prompt: "${flagshipPrompt}"`);
-  console.log(`  Shortlist Recovered: ${hasShortlist ? 'YES (SHORTLIST PRESENT: true)' : 'NO (SHORTLIST PRESENT: false)'}`);
-  console.log(`  Noise Messages Injected: ${noiseExcerpts} (expected: 0 noise)`);
-  console.log(`  Confidence: ${flagshipHistory.confidence} (expected: high)`);
-  console.log(`  Context Budget: ${flagshipHistory.totalTokensUsed} tokens (expected: <=1200)`);
-  console.log('  Assertions:');
-  console.log(`    ${hasShortlist ? '✓' : '✗'} Shortlist present despite 25 prior Monday messages`);
-  console.log(`    ${noiseExcerpts === 0 ? '✓' : '✗'} Relevance floor filtered out noise chatter`);
-  console.log(`    ${flagshipBudgetOk ? '✓' : '✗'} Token budget strictly bounded`);
-  console.log('');
-
-  loadDb.close();
-
-  const totalCases = testCases.length + 1;
-  console.log('----------------------------------------------------');
-  console.log(`Summary: ${passedCount}/${totalCases} evaluation cases passed.`);
-  console.log('====================================================\n');
-
-  if (passedCount < totalCases) {
+  if (!args['save-baseline'] && (report.failedCases > 0 || report.metrics.regressionCount > 0)) {
     process.exit(1);
   }
 }
 
-runEvals().catch((err) => {
+main().catch((err) => {
   console.error('Evaluation run failed:', err);
   process.exit(1);
 });

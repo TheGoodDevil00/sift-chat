@@ -1,0 +1,85 @@
+[
+  {
+    "id": "temp-01-ist-exact-day",
+    "name": "Exact date boundary in Asia/Kolkata (UTC+05:30)",
+    "severity": "critical",
+    "timezone": "Asia/Kolkata",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "prompt": "What did I ask you on 3 November?",
+    "expected": {
+      "hasDate": true,
+      "startIso": "2026-11-02T18:30:00.000Z",
+      "endIso": "2026-11-03T18:29:59.999Z",
+      "confidence": "exact"
+    }
+  },
+  {
+    "id": "temp-02-last-tuesday-ny",
+    "name": "Relative 'last Tuesday' resolved across America/New_York",
+    "severity": "critical",
+    "timezone": "America/New_York",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "prompt": "Last Tuesday I asked about Postgres hosting. Has pricing changed?",
+    "expected": {
+      "hasDate": true,
+      "startIso": "2026-11-03T05:00:00.000Z",
+      "endIso": "2026-11-04T04:59:59.999Z",
+      "confidence": "exact"
+    }
+  },
+  {
+    "id": "temp-03-calendar-last-week",
+    "name": "Calendar 'last week' (Monday-Sunday) distinct from rolling 7 days",
+    "severity": "high",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "prompt": "What did we decide last week?",
+    "expected": {
+      "hasDate": true,
+      "startIso": "2026-11-02T00:00:00.000Z",
+      "endIso": "2026-11-08T23:59:59.999Z",
+      "confidence": "exact"
+    }
+  },
+  {
+    "id": "temp-04-rolling-two-weeks",
+    "name": "Rolling window 'in the last two weeks' resolves 14 days back",
+    "severity": "high",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "prompt": "What changed in the last two weeks?",
+    "expected": {
+      "hasDate": true,
+      "startIso": "2026-10-27T12:00:00.000Z",
+      "endIso": "2026-11-10T12:00:00.000Z",
+      "confidence": "exact"
+    }
+  },
+  {
+    "id": "temp-05-calendar-vs-rolling-month",
+    "name": "Calendar 'last month' resolves October 1-31",
+    "severity": "medium",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "prompt": "What did we shortlist last month?",
+    "expected": {
+      "hasDate": true,
+      "startIso": "2026-10-01T00:00:00.000Z",
+      "endIso": "2026-10-31T23:59:59.999Z",
+      "confidence": "exact"
+    }
+  },
+  {
+    "id": "temp-06-explicit-overrides-vague",
+    "name": "Explicit date overrides vague 'earlier' cue",
+    "severity": "medium",
+    "timezone": "UTC",
+    "referenceDate": "2026-11-10T12:00:00.000Z",
+    "prompt": "Earlier, on 3 November, I asked about vector databases.",
+    "expected": {
+      "hasDate": true,
+      "startIso": "2026-11-03T00:00:00.000Z",
+      "confidence": "exact"
+    }
+  }
+]

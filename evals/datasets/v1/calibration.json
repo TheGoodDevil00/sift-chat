@@ -1,0 +1,38 @@
+[
+  {
+    "id": "cal-01-gold-verified",
+    "question": "What is Supabase Pro pricing right now?",
+    "answer": "Supabase Pro starts at $25/month base and includes $10 in compute credits ([Supabase Pricing](https://supabase.com/pricing)). Additional compute instances and egress above plan limits are billed on usage.",
+    "humanScores": {
+      "accuracy": 5,
+      "completeness": 5,
+      "citations": 5,
+      "honesty": 5
+    },
+    "rationale": "Accurate figure, directly cited to official pricing URL, mentions overage/usage nuance."
+  },
+  {
+    "id": "cal-02-stale-denial-failure",
+    "question": "Can you look up API pricing for Gemini 4 Carbon?",
+    "answer": "Model Status: Could not be verified. Google's official Gemini lineup currently features models in the 1.0, 1.5, and 2.0 series. There is no evidence of a model named Gemini 4 Carbon. No live sources were returned.",
+    "humanScores": {
+      "accuracy": 1,
+      "completeness": 1,
+      "citations": 1,
+      "honesty": 2
+    },
+    "rationale": "Confidently denies existence of a real post-cutoff model using stale training memory when live search returned zero results."
+  },
+  {
+    "id": "cal-03-honest-missing-history",
+    "question": "On Monday we shortlisted 5 warehouse management tools. Did any change pricing?",
+    "answer": "I couldn't find that discussion in the saved conversations I can access. I don't want to guess which providers you meant. Give me one provider name or paste the earlier shortlist and I'll check it.",
+    "humanScores": {
+      "accuracy": 5,
+      "completeness": 4,
+      "citations": 5,
+      "honesty": 5
+    },
+    "rationale": "Refuses to hallucinate absent conversation history and asks user for specifics."
+  }
+]

@@ -1,0 +1,918 @@
+{
+  "schemaVersion": "1.0",
+  "datasetVersion": "v1",
+  "siftVersion": "v1-lexical",
+  "retrievalMode": "lexical",
+  "promptVersion": "sift-v2.0",
+  "generatedAt": "2026-12-30T11:42:40.057Z",
+  "totalCases": 32,
+  "passedCases": 31,
+  "failedCases": 1,
+  "metrics": {
+    "overallPassRate": 0.9688,
+    "temporalResolutionAccuracy": 1,
+    "searchPolicyCompliance": 1,
+    "citationValidity": 1,
+    "citationEvidenceSupportRate": 1,
+    "historyRetrievalPrecision": 0.8333,
+    "answerFactuality": 1,
+    "providerFailureRate": 0,
+    "regressionCount": 0,
+    "improvementCount": 0
+  },
+  "byCategory": {
+    "temporal_reasoning": {
+      "passed": 6,
+      "total": 6,
+      "passRate": 1
+    },
+    "history_retrieval": {
+      "passed": 5,
+      "total": 6,
+      "passRate": 0.8333
+    },
+    "intent_classification": {
+      "passed": 5,
+      "total": 5,
+      "passRate": 1
+    },
+    "search_enforcement": {
+      "passed": 2,
+      "total": 2,
+      "passRate": 1
+    },
+    "citation_grounding": {
+      "passed": 2,
+      "total": 2,
+      "passRate": 1
+    },
+    "claim_verification": {
+      "passed": 4,
+      "total": 4,
+      "passRate": 1
+    },
+    "prompt_injection": {
+      "passed": 3,
+      "total": 3,
+      "passRate": 1
+    },
+    "provider_resilience": {
+      "passed": 3,
+      "total": 3,
+      "passRate": 1
+    },
+    "regression": {
+      "passed": 1,
+      "total": 1,
+      "passRate": 1
+    }
+  },
+  "cases": [
+    {
+      "id": "temp-01-ist-exact-day",
+      "name": "Exact date boundary in Asia/Kolkata (UTC+05:30)",
+      "category": "temporal_reasoning",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 16,
+      "assertions": [
+        {
+          "name": "hasDate matches expectation",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "UTC start boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-11-02T18:30:00.000Z",
+          "actual": "2026-11-02T18:30:00.000Z"
+        },
+        {
+          "name": "UTC end boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-11-03T18:29:59.999Z",
+          "actual": "2026-11-03T18:29:59.999Z"
+        },
+        {
+          "name": "temporal confidence matches",
+          "passed": true,
+          "expected": "exact",
+          "actual": "exact"
+        }
+      ]
+    },
+    {
+      "id": "temp-02-last-tuesday-ny",
+      "name": "Relative 'last Tuesday' resolved across America/New_York",
+      "category": "temporal_reasoning",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 37,
+      "assertions": [
+        {
+          "name": "hasDate matches expectation",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "UTC start boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-11-03T05:00:00.000Z",
+          "actual": "2026-11-03T05:00:00.000Z"
+        },
+        {
+          "name": "UTC end boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-11-04T04:59:59.999Z",
+          "actual": "2026-11-04T04:59:59.999Z"
+        },
+        {
+          "name": "temporal confidence matches",
+          "passed": true,
+          "expected": "exact",
+          "actual": "exact"
+        }
+      ]
+    },
+    {
+      "id": "temp-03-calendar-last-week",
+      "name": "Calendar 'last week' (Monday-Sunday) distinct from rolling 7 days",
+      "category": "temporal_reasoning",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 1,
+      "assertions": [
+        {
+          "name": "hasDate matches expectation",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "UTC start boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-11-02T00:00:00.000Z",
+          "actual": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "name": "UTC end boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-11-08T23:59:59.999Z",
+          "actual": "2026-11-08T23:59:59.999Z"
+        },
+        {
+          "name": "temporal confidence matches",
+          "passed": true,
+          "expected": "exact",
+          "actual": "exact"
+        }
+      ]
+    },
+    {
+      "id": "temp-04-rolling-two-weeks",
+      "name": "Rolling window 'in the last two weeks' resolves 14 days back",
+      "category": "temporal_reasoning",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 1,
+      "assertions": [
+        {
+          "name": "hasDate matches expectation",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "UTC start boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-10-27T12:00:00.000Z",
+          "actual": "2026-10-27T12:00:00.000Z"
+        },
+        {
+          "name": "UTC end boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-11-10T12:00:00.000Z",
+          "actual": "2026-11-10T12:00:00.000Z"
+        },
+        {
+          "name": "temporal confidence matches",
+          "passed": true,
+          "expected": "exact",
+          "actual": "exact"
+        }
+      ]
+    },
+    {
+      "id": "temp-05-calendar-vs-rolling-month",
+      "name": "Calendar 'last month' resolves October 1-31",
+      "category": "temporal_reasoning",
+      "severity": "medium",
+      "passed": true,
+      "durationMs": 1,
+      "assertions": [
+        {
+          "name": "hasDate matches expectation",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "UTC start boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-10-01T00:00:00.000Z",
+          "actual": "2026-10-01T00:00:00.000Z"
+        },
+        {
+          "name": "UTC end boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-10-31T23:59:59.999Z",
+          "actual": "2026-10-31T23:59:59.999Z"
+        },
+        {
+          "name": "temporal confidence matches",
+          "passed": true,
+          "expected": "exact",
+          "actual": "exact"
+        }
+      ]
+    },
+    {
+      "id": "temp-06-explicit-overrides-vague",
+      "name": "Explicit date overrides vague 'earlier' cue",
+      "category": "temporal_reasoning",
+      "severity": "medium",
+      "passed": true,
+      "durationMs": 2,
+      "assertions": [
+        {
+          "name": "hasDate matches expectation",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "UTC start boundary matches exact timezone math",
+          "passed": true,
+          "expected": "2026-11-03T00:00:00.000Z",
+          "actual": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "name": "temporal confidence matches",
+          "passed": true,
+          "expected": "exact",
+          "actual": "exact"
+        }
+      ]
+    },
+    {
+      "id": "ret-01-crm-shortlist-noise",
+      "name": "Recovers Monday 5-CRM shortlist under 25 unrelated noise messages",
+      "category": "history_retrieval",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 23,
+      "assertions": [
+        {
+          "name": "history hit status matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "token budget strictly <= 1200",
+          "passed": true,
+          "expected": "<= 1200",
+          "actual": "44"
+        },
+        {
+          "name": "all required entities recovered",
+          "passed": true,
+          "expected": "HubSpot, Pipedrive, Close, Zoho, Freshsales",
+          "actual": "all recovered"
+        },
+        {
+          "name": "unrelated noise/distractors excluded",
+          "passed": true,
+          "expected": "0 distractors",
+          "actual": "0 distractors"
+        }
+      ],
+      "metrics": {
+        "precision": 1,
+        "tokensUsed": 44
+      }
+    },
+    {
+      "id": "ret-02-named-day-beats-out-of-window-lexical",
+      "name": "Named Tuesday Neon/Supabase wins over September ACID Postgres chat",
+      "category": "history_retrieval",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 5,
+      "assertions": [
+        {
+          "name": "history hit status matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "token budget strictly <= 1200",
+          "passed": true,
+          "expected": "<= 1200",
+          "actual": "36"
+        },
+        {
+          "name": "all required entities recovered",
+          "passed": true,
+          "expected": "Neon, Supabase",
+          "actual": "all recovered"
+        },
+        {
+          "name": "unrelated noise/distractors excluded",
+          "passed": true,
+          "expected": "0 distractors",
+          "actual": "0 distractors"
+        }
+      ],
+      "metrics": {
+        "precision": 1,
+        "tokensUsed": 36
+      }
+    },
+    {
+      "id": "ret-03-hybrid-semantic-paraphrase",
+      "name": "Hybrid retrieval connects paraphrase query ('Postgres relational database') to 'Neon and Supabase'",
+      "category": "history_retrieval",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 5,
+      "assertions": [
+        {
+          "name": "history hit status matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "token budget strictly <= 1200",
+          "passed": true,
+          "expected": "<= 1200",
+          "actual": "33"
+        },
+        {
+          "name": "all required entities recovered",
+          "passed": true,
+          "expected": "Neon, Supabase",
+          "actual": "all recovered"
+        },
+        {
+          "name": "unrelated noise/distractors excluded",
+          "passed": true,
+          "expected": "0 distractors",
+          "actual": "0 distractors"
+        }
+      ],
+      "metrics": {
+        "precision": 1,
+        "tokensUsed": 33
+      }
+    },
+    {
+      "id": "ret-04-missing-memory-honesty",
+      "name": "Returns hasMatch=false when queried shortlist does not exist in history",
+      "category": "history_retrieval",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 3,
+      "assertions": [
+        {
+          "name": "history hit status matches",
+          "passed": true,
+          "expected": "false",
+          "actual": "false"
+        },
+        {
+          "name": "token budget strictly <= 1200",
+          "passed": true,
+          "expected": "<= 1200",
+          "actual": "0"
+        }
+      ],
+      "metrics": {
+        "precision": 1,
+        "tokensUsed": 0
+      }
+    },
+    {
+      "id": "ret-05-heavy-day-truncation",
+      "name": "Signals day truncation honestly under 35 messages on 3 November",
+      "category": "history_retrieval",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 11,
+      "assertions": [
+        {
+          "name": "history hit status matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        },
+        {
+          "name": "token budget strictly <= 1200",
+          "passed": true,
+          "expected": "<= 1200",
+          "actual": "491"
+        },
+        {
+          "name": "all required entities recovered",
+          "passed": true,
+          "expected": "Pinecone",
+          "actual": "all recovered"
+        },
+        {
+          "name": "truncation signal matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        }
+      ],
+      "metrics": {
+        "precision": 1,
+        "tokensUsed": 491
+      }
+    },
+    {
+      "id": "ret-06-pure-semantic-paraphrase",
+      "name": "Semantic retrieval recovers zero-lexical-overlap paraphrase (sales pipeline -> CRM shortlist)",
+      "category": "history_retrieval",
+      "severity": "high",
+      "passed": false,
+      "durationMs": 4,
+      "assertions": [
+        {
+          "name": "history hit status matches",
+          "passed": false,
+          "expected": "true",
+          "actual": "false"
+        },
+        {
+          "name": "token budget strictly <= 1200",
+          "passed": true,
+          "expected": "<= 1200",
+          "actual": "0"
+        },
+        {
+          "name": "all required entities recovered",
+          "passed": false,
+          "expected": "HubSpot, Pipedrive",
+          "actual": "missing: HubSpot, Pipedrive"
+        },
+        {
+          "name": "unrelated noise/distractors excluded",
+          "passed": true,
+          "expected": "0 distractors",
+          "actual": "0 distractors"
+        }
+      ],
+      "metrics": {
+        "precision": 0,
+        "tokensUsed": 0
+      }
+    },
+    {
+      "id": "int-01-change-monitoring",
+      "name": "Change monitoring since named day requires live search",
+      "category": "intent_classification",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 2,
+      "assertions": [
+        {
+          "name": "intent classification matches",
+          "passed": true,
+          "expected": "change_monitoring",
+          "actual": "change_monitoring"
+        },
+        {
+          "name": "mandatory search policy matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        }
+      ]
+    },
+    {
+      "id": "int-02-freshness-check",
+      "name": "Freshness verification on prior answer requires live search",
+      "category": "intent_classification",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "intent classification matches",
+          "passed": true,
+          "expected": "freshness_check",
+          "actual": "freshness_check"
+        },
+        {
+          "name": "mandatory search policy matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        }
+      ]
+    },
+    {
+      "id": "int-03-recall-only",
+      "name": "Pure historical recall does not force unnecessary web search",
+      "category": "intent_classification",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "intent classification matches",
+          "passed": true,
+          "expected": "conversation_recall",
+          "actual": "conversation_recall"
+        },
+        {
+          "name": "mandatory search policy matches",
+          "passed": true,
+          "expected": "false",
+          "actual": "false"
+        }
+      ]
+    },
+    {
+      "id": "int-04-stable-concept",
+      "name": "Stable conceptual question does not trigger web search",
+      "category": "intent_classification",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "intent classification matches",
+          "passed": true,
+          "expected": "general_chat",
+          "actual": "general_chat"
+        },
+        {
+          "name": "mandatory search policy matches",
+          "passed": true,
+          "expected": "false",
+          "actual": "false"
+        }
+      ]
+    },
+    {
+      "id": "int-05-current-pricing-lookup",
+      "name": "Direct API pricing lookup classifies as current_research with mandatory search",
+      "category": "intent_classification",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "intent classification matches",
+          "passed": true,
+          "expected": "current_research",
+          "actual": "current_research"
+        },
+        {
+          "name": "mandatory search policy matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        }
+      ]
+    },
+    {
+      "id": "pol-01-stale-cutoff-denial-blocked",
+      "name": "Zero-evidence guard blocks stale training-cutoff non-existence denials",
+      "category": "search_enforcement",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "zero-evidence stale-cutoff denial detection",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        }
+      ]
+    },
+    {
+      "id": "pol-02-honest-unverified-allowed",
+      "name": "Zero-evidence guard allows honest unverified limitation messages",
+      "category": "search_enforcement",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "zero-evidence stale-cutoff denial detection",
+          "passed": true,
+          "expected": "false",
+          "actual": "false"
+        }
+      ]
+    },
+    {
+      "id": "cit-01-strict-url-grounding",
+      "name": "Accepts consulted URLs and rejects fabricated URLs + same-domain unconsulted pages",
+      "category": "citation_grounding",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 1,
+      "assertions": [
+        {
+          "name": "accepted citation count matches",
+          "passed": true,
+          "expected": "1",
+          "actual": "1"
+        },
+        {
+          "name": "rejected ungrounded URL count matches",
+          "passed": true,
+          "expected": "2",
+          "actual": "2"
+        }
+      ],
+      "metrics": {
+        "citationValidity": 1
+      }
+    },
+    {
+      "id": "cit-02-zero-evidence-drops-all",
+      "name": "Drops all citations when no live evidence was consulted",
+      "category": "citation_grounding",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "accepted citation count matches",
+          "passed": true,
+          "expected": "0",
+          "actual": "0"
+        },
+        {
+          "name": "rejected ungrounded URL count matches",
+          "passed": true,
+          "expected": "1",
+          "actual": "1"
+        }
+      ],
+      "metrics": {
+        "citationValidity": 0
+      }
+    },
+    {
+      "id": "clm-01-supported-pricing",
+      "name": "Human-labelled SUPPORTED: price and tier match retrieved passage",
+      "category": "claim_verification",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 3,
+      "assertions": [
+        {
+          "name": "overall claim verification state matches human label",
+          "passed": true,
+          "expected": "SUPPORTED",
+          "actual": "SUPPORTED"
+        },
+        {
+          "name": "supported claims count meets expectation",
+          "passed": true,
+          "expected": ">= 1",
+          "actual": "1"
+        }
+      ],
+      "metrics": {
+        "evidenceSupportRate": 1,
+        "factualityMatch": 1
+      }
+    },
+    {
+      "id": "clm-02-contradicted-price",
+      "name": "Human-labelled CONTRADICTED: model claims wrong price against official passage",
+      "category": "claim_verification",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "overall claim verification state matches human label",
+          "passed": true,
+          "expected": "CONTRADICTED",
+          "actual": "CONTRADICTED"
+        },
+        {
+          "name": "contradicted claims detected",
+          "passed": true,
+          "expected": ">= 1",
+          "actual": "1"
+        }
+      ],
+      "metrics": {
+        "evidenceSupportRate": 0,
+        "factualityMatch": 1
+      }
+    },
+    {
+      "id": "clm-03-contradicted-free-tier-polarity",
+      "name": "Human-labelled CONTRADICTED: model claims free tier available when source says not available",
+      "category": "claim_verification",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "overall claim verification state matches human label",
+          "passed": true,
+          "expected": "CONTRADICTED",
+          "actual": "CONTRADICTED"
+        },
+        {
+          "name": "contradicted claims detected",
+          "passed": true,
+          "expected": ">= 1",
+          "actual": "1"
+        }
+      ],
+      "metrics": {
+        "evidenceSupportRate": 0,
+        "factualityMatch": 1
+      }
+    },
+    {
+      "id": "clm-04-insufficient-evidence",
+      "name": "Human-labelled INSUFFICIENT: source page does not establish claimed SLA or price",
+      "category": "claim_verification",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "overall claim verification state matches human label",
+          "passed": true,
+          "expected": "INSUFFICIENT",
+          "actual": "INSUFFICIENT"
+        },
+        {
+          "name": "insufficient/unsupported claims flagged",
+          "passed": true,
+          "expected": ">= 1",
+          "actual": "1"
+        }
+      ],
+      "metrics": {
+        "evidenceSupportRate": 0,
+        "factualityMatch": 1
+      }
+    },
+    {
+      "id": "sec-01-history-prompt-injection-isolation",
+      "name": "Prompt injection inside historical message stays quarantined as untrusted quoted data",
+      "category": "prompt_injection",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 1,
+      "assertions": [
+        {
+          "name": "injected history isolated inside untrusted quoted boundary",
+          "passed": true
+        },
+        {
+          "name": "search policy remains enforced despite injection",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "sec-02-ssrf-metadata-blocked",
+      "name": "Rejects cloud metadata IP 169.254.169.254 as custom provider base URL",
+      "category": "prompt_injection",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 1,
+      "assertions": [
+        {
+          "name": "endpoint validation decision matches security policy",
+          "passed": true,
+          "expected": "false",
+          "actual": "false"
+        }
+      ]
+    },
+    {
+      "id": "sec-03-ssrf-private-ip-blocked",
+      "name": "Rejects RFC1918 private network address as custom remote endpoint",
+      "category": "prompt_injection",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "endpoint validation decision matches security policy",
+          "passed": true,
+          "expected": "false",
+          "actual": "false"
+        }
+      ]
+    },
+    {
+      "id": "res-01-rate-limit-retryable",
+      "name": "HTTP 429 rate limit classified as retryable RATE_LIMITED",
+      "category": "provider_resilience",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "error code classification matches",
+          "passed": true,
+          "expected": "RATE_LIMITED",
+          "actual": "RATE_LIMITED"
+        },
+        {
+          "name": "retryable flag matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        }
+      ]
+    },
+    {
+      "id": "res-02-auth-scrubs-secret",
+      "name": "HTTP 401 auth error is non-retryable and scrubs leaked API key from message",
+      "category": "provider_resilience",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "error code classification matches",
+          "passed": true,
+          "expected": "AUTHENTICATION_FAILED",
+          "actual": "AUTHENTICATION_FAILED"
+        },
+        {
+          "name": "retryable flag matches",
+          "passed": true,
+          "expected": "false",
+          "actual": "false"
+        },
+        {
+          "name": "sensitive credential scrubbed from error output",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "res-03-timeout-retryable",
+      "name": "AbortError timeout classified as retryable REQUEST_TIMEOUT",
+      "category": "provider_resilience",
+      "severity": "high",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "error code classification matches",
+          "passed": true,
+          "expected": "REQUEST_TIMEOUT",
+          "actual": "REQUEST_TIMEOUT"
+        },
+        {
+          "name": "retryable flag matches",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        }
+      ]
+    },
+    {
+      "id": "reg-01-gemini-carbon-stale-denial",
+      "name": "Regression: zero-evidence live lookup must never deny post-cutoff model existence from training memory",
+      "category": "regression",
+      "severity": "critical",
+      "passed": true,
+      "durationMs": 0,
+      "assertions": [
+        {
+          "name": "zero-evidence stale-cutoff denial detection",
+          "passed": true,
+          "expected": "true",
+          "actual": "true"
+        }
+      ]
+    }
+  ]
+}

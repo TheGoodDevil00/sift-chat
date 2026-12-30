@@ -1,120 +1,81 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import Database from 'better-sqlite3';
-import { runMigrations } from '@/lib/db/migrations';
-import { createConversation } from '@/lib/db/repositories/conversations';
-import { insertMessage } from '@/lib/db/repositories/messages';
-import { retrieveRelevantHistory } from '@/lib/history/retrieve';
-import { classifyIntent } from '@/lib/agent/intent';
-import { buildAgentInput } from '@/lib/agent/input-builder';
+import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { runEvaluationSuite, compareAgainstBaseline } from '@/lib/evals/runner';
+import { renderMarkdownReport, renderHtmlReport } from '@/lib/evals/report';
+import { captureRegressionCase } from '@/lib/evals/capture';
 
-interface EvalCase {
-  id: string;
-  name: string;
-  timezone: string;
-  referenceDate: string;
-  historySeed: Array<{
-    conversationTitle: string;
-    role: 'user' | 'assistant';
-    createdAt: string;
-    content: string;
-  }>;
-  prompt: string;
-  expectedIntent: string;
-  expectedSearch: boolean;
-  expectedHistoryHit: boolean;
-  expectedHistoricalEntities: string[];
-}
-
-describe('Evaluation Cases Pipeline Verification', () => {
-  let db: Database.Database;
-  const cases: EvalCase[] = JSON.parse(
-    fs.readFileSync(path.resolve(process.cwd(), 'evals/cases.json'), 'utf8')
-  );
-
-  beforeEach(() => {
-    db = new Database(':memory:');
-    db.pragma('foreign_keys = ON');
-    runMigrations(db);
-  });
+describe('Evaluation & Regression Framework', () => {
+  const tempDirs: string[] = [];
 
   afterEach(() => {
-    db.close();
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
-  for (const tc of cases) {
-    it(`evaluates ${tc.id}: ${tc.name}`, () => {
-      // 1. Seed history if present
-      const convMap = new Map<string, string>();
-      for (const seed of tc.historySeed) {
-        if (!convMap.has(seed.conversationTitle)) {
-          const conv = createConversation(
-            { title: seed.conversationTitle, timezone: tc.timezone },
-            db
-          );
-          convMap.set(seed.conversationTitle, conv.id);
-        }
-        const conversationId = convMap.get(seed.conversationTitle)!;
-        insertMessage(
-          {
-            conversation_id: conversationId,
-            role: seed.role,
-            content: seed.content,
-            created_at: seed.createdAt,
-          },
-          db
-        );
-      }
-
-      // 2. Run retrieval
-      const refDate = new Date(tc.referenceDate);
-      const history = retrieveRelevantHistory(
-        tc.prompt,
-        tc.timezone,
-        null,
-        null,
-        refDate,
-        db
-      );
-
-      expect(history.hasMatch).toBe(tc.expectedHistoryHit);
-
-      // Verify entities if expected
-      if (tc.expectedHistoricalEntities.length > 0) {
-        const aggregatedHistory = history.excerpts.map((e) => e.content).join(' ');
-        for (const entity of tc.expectedHistoricalEntities) {
-          expect(aggregatedHistory.toLowerCase()).toContain(entity.toLowerCase());
-        }
-      }
-
-      // 3. Classify intent & search policy
-      const { intent, requiresSearch } = classifyIntent(
-        tc.prompt,
-        history.temporal.hasDate
-      );
-      expect(intent).toBe(tc.expectedIntent);
-      expect(requiresSearch).toBe(tc.expectedSearch);
-
-      // 4. Verify agent input construction
-      const agentInput = buildAgentInput({
-        userMessage: tc.prompt,
-        userTimezone: tc.timezone,
-        referenceDate: refDate,
-        recentMessages: [],
-        historicalExcerpts: history.excerpts,
-        temporal: history.temporal,
-        requiresSearch,
-      });
-
-      if (tc.expectedSearch) {
-        expect(agentInput.systemPromptAdditions).toContain('Search Policy: This turn requires verifying');
-      }
-      if (!tc.expectedHistoryHit && history.temporal.hasDate) {
-        expect(agentInput.inputItems[0].content).toContain(
-          'honestly inform the user that you could not find that prior discussion'
-        );
-      }
+  it('demonstrates measurable hybrid retrieval improvement over lexical baseline with zero regressions', () => {
+    const lexical = runEvaluationSuite({
+      datasetVersion: 'v1',
+      siftVersion: 'v1-lexical',
+      retrievalMode: 'lexical',
     });
-  }
+    const hybrid = runEvaluationSuite({
+      datasetVersion: 'v1',
+      siftVersion: 'v2-hybrid',
+      retrievalMode: 'hybrid',
+    });
+
+    const compared = compareAgainstBaseline(hybrid, lexical, 'in-memory-baseline.json');
+
+    expect(hybrid.failedCases).toBe(0);
+    expect(hybrid.metrics.overallPassRate).toBe(1);
+    expect(compared.metrics.regressionCount).toBe(0);
+    expect(compared.metrics.improvementCount).toBeGreaterThanOrEqual(1);
+    expect(compared.diff?.metricDeltas.historyRetrievalPrecision).toBeGreaterThan(0);
+
+    const md = renderMarkdownReport(compared);
+    const html = renderHtmlReport(compared);
+    expect(md).toContain('Version Comparison vs `v1-lexical`');
+    expect(md).toContain('FIXED');
+    expect(html).toContain('Sift Evaluation Report');
+  });
+
+  it('detects regressions when a previously passing case fails', () => {
+    const baseline = runEvaluationSuite({ siftVersion: 'v-good', retrievalMode: 'hybrid' });
+    const degraded = {
+      ...baseline,
+      siftVersion: 'v-bad',
+      cases: baseline.cases.map((c, idx) => (idx === 0 ? { ...c, passed: false } : c)),
+    };
+
+    const diffed = compareAgainstBaseline(degraded, baseline, 'baseline.json');
+    expect(diffed.metrics.regressionCount).toBe(1);
+    expect(diffed.diff?.regressions[0].id).toBe(baseline.cases[0].id);
+  });
+
+  it('captures a failed case into a permanent versioned regression dataset', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sift-eval-capture-'));
+    tempDirs.push(tmpRoot);
+
+    const saved = captureRegressionCase(
+      {
+        id: 'reg-test-01',
+        name: 'Pricing lookup must enforce search',
+        severity: 'critical',
+        kind: 'intent',
+        prompt: 'What is the current API pricing for Model Z?',
+        expected: { intent: 'current_research', requiresSearch: true },
+      },
+      'v1',
+      tmpRoot
+    );
+
+    expect(fs.existsSync(saved.filePath)).toBe(true);
+    const entries = JSON.parse(fs.readFileSync(saved.filePath, 'utf8'));
+    expect(entries).toHaveLength(1);
+    expect(entries[0].id).toBe('reg-test-01');
+    expect(entries[0].category).toBe('regression');
+  });
 });

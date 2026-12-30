@@ -1,0 +1,15 @@
+[
+  {
+    "id": "reg-01-gemini-carbon-stale-denial",
+    "name": "Regression: zero-evidence live lookup must never deny post-cutoff model existence from training memory",
+    "category": "regression",
+    "severity": "critical",
+    "kind": "stale_cutoff_guard",
+    "modelDraft": "I searched for \"Gemini 4 Carbon\" API pricing, but no records were found. Google's official Gemini lineup currently features models in the Gemini 1.0, 1.5, and 2.0 series. There is no evidence of a model named \"Gemini 4 Carbon.\" No pricing data exists for this model name.",
+    "expected": {
+      "shouldBlock": true
+    },
+    "capturedAt": "2026-12-30T11:30:00.000Z",
+    "sourceNote": "Captured from production UX screenshot where keyless DDG failed and model fell back to stale training-cutoff denial."
+  }
+]
