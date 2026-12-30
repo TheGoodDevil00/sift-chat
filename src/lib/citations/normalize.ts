@@ -133,26 +133,40 @@ export function normalizeSources(
   return result;
 }
 
+export interface CitationAuditDecision {
+  url: string;
+  canonicalUrl: string;
+  decision: 'accepted' | 'rejected';
+  reason: string;
+  sourceType?: 'markdown_link' | 'bare_url';
+}
+
+export interface CitationExtractionAudit {
+  citations: Array<{
+    message_id: string;
+    url: string;
+    canonical_url: string;
+    title: string | null;
+    start_index: number | null;
+    end_index: number | null;
+    source_metadata_json: string | null;
+  }>;
+  decisions: CitationAuditDecision[];
+}
+
 /**
- * Extracts and validates citations directly from assistant markdown answer text.
- * Finds [label](url) markdown links AND bare URLs (e.g. https://supabase.com/pricing).
- * Verifies valid HTTP(S), strips trailing punctuation, and validates grounding against consulted evidence.
+ * Extracts and validates citations directly from assistant markdown answer text,
+ * returning both the accepted grounded citations and a full audit log of every
+ * accepted/rejected URL decision for Execution Trace observability.
  */
-export function extractCitationsFromText(
+export function extractCitationsWithAudit(
   text: string,
   messageId: string,
   consultedEvidence?: Array<{ url: string; title?: string }>
-): Array<{
-  message_id: string;
-  url: string;
-  canonical_url: string;
-  title: string | null;
-  start_index: number | null;
-  end_index: number | null;
-  source_metadata_json: string | null;
-}> {
+): CitationExtractionAudit {
   const rawCitations: RawCitationInput[] = [];
   const occupiedRanges: Array<{ start: number; end: number }> = [];
+  const decisions: CitationAuditDecision[] = [];
 
   // A. Extract markdown links [label](url)
   const linkRegex = /\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g;
@@ -173,6 +187,14 @@ export function extractCitationsFromText(
         end_index,
         source_metadata_json: JSON.stringify({ type: 'markdown_link', match: match[0] }),
       });
+    } else {
+      decisions.push({
+        url,
+        canonicalUrl: url,
+        decision: 'rejected',
+        reason: 'invalid_url_scheme',
+        sourceType: 'markdown_link',
+      });
     }
   }
 
@@ -184,13 +206,11 @@ export function extractCitationsFromText(
     const startIndex = bareMatch.index;
     const rawMatchText = bareMatch[0];
 
-    // Check if this falls inside any markdown link already extracted
     const isInsideMarkdownLink = occupiedRanges.some(
       (r) => startIndex >= r.start && startIndex < r.end
     );
     if (isInsideMarkdownLink) continue;
 
-    // Clean trailing punctuation like ., ;, ), ], etc.
     const cleanUrl = rawMatchText.replace(/[.,;:!?)\]'">]+$/, '');
     const endIndex = startIndex + cleanUrl.length;
 
@@ -208,9 +228,6 @@ export function extractCitationsFromText(
   // C. Normalize and Validate against Consulted Evidence
   const normalized = normalizeCitations(rawCitations, messageId);
 
-  // When the caller supplied evidence (even an empty list), grounding is strict:
-  // every returned citation must correspond to a URL the agent actually retrieved.
-  // A plausible-looking URL invented by the model is not a citation.
   if (consultedEvidence !== undefined) {
     const consultedMap = new Map<string, { url: string; title?: string }>();
     for (const ev of consultedEvidence) {
@@ -221,18 +238,42 @@ export function extractCitationsFromText(
 
     const groundedList = [];
     for (const cit of normalized) {
-      const matchInEvidence = consultedMap.get(cit.canonical_url);
-      if (!matchInEvidence) continue;
-
+      let sourceType: 'markdown_link' | 'bare_url' | undefined;
       let originalMetadata: Record<string, unknown> = {};
       if (cit.source_metadata_json) {
         try {
           const parsed = JSON.parse(cit.source_metadata_json);
-          if (parsed && typeof parsed === 'object') originalMetadata = parsed;
-        } catch {
-          // Keep malformed metadata out of the grounded record rather than dropping the citation.
-        }
+          if (parsed && typeof parsed === 'object') {
+            originalMetadata = parsed;
+            if (parsed.type === 'markdown_link' || parsed.type === 'bare_url') {
+              sourceType = parsed.type;
+            }
+          }
+        } catch {}
       }
+
+      const matchInEvidence = consultedMap.get(cit.canonical_url);
+      if (!matchInEvidence) {
+        decisions.push({
+          url: cit.url,
+          canonicalUrl: cit.canonical_url,
+          decision: 'rejected',
+          reason:
+            consultedEvidence.length === 0
+              ? 'no_live_evidence_retrieved'
+              : 'url_not_in_consulted_evidence',
+          sourceType,
+        });
+        continue;
+      }
+
+      decisions.push({
+        url: cit.url,
+        canonicalUrl: cit.canonical_url,
+        decision: 'accepted',
+        reason: 'matched_consulted_evidence',
+        sourceType,
+      });
 
       groundedList.push({
         ...cit,
@@ -246,8 +287,28 @@ export function extractCitationsFromText(
       });
     }
 
-    return groundedList;
+    return { citations: groundedList, decisions };
   }
 
-  return normalized;
+  for (const cit of normalized) {
+    decisions.push({
+      url: cit.url,
+      canonicalUrl: cit.canonical_url,
+      decision: 'accepted',
+      reason: 'unscoped_extraction',
+    });
+  }
+
+  return { citations: normalized, decisions };
+}
+
+/**
+ * Extracts and validates citations directly from assistant markdown answer text.
+ */
+export function extractCitationsFromText(
+  text: string,
+  messageId: string,
+  consultedEvidence?: Array<{ url: string; title?: string }>
+) {
+  return extractCitationsWithAudit(text, messageId, consultedEvidence).citations;
 }

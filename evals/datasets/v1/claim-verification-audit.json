@@ -1,0 +1,182 @@
+[
+  {
+    "id": "audit-01-direct-price-match",
+    "difficulty": "standard",
+    "humanLabel": "SUPPORTED",
+    "category": "pricing_match",
+    "claim": "Supabase Pro costs $25/month base including compute credits ([Supabase](https://supabase.com/pricing)).",
+    "sourceUrl": "https://supabase.com/pricing",
+    "passage": "Supabase Pro plan starts at $25/month base and includes monthly compute credits, 8GB database size, and daily backups."
+  },
+  {
+    "id": "audit-02-direct-feature-match",
+    "difficulty": "standard",
+    "humanLabel": "SUPPORTED",
+    "category": "lexical_match",
+    "claim": "Paddle acts as Merchant of Record handling global VAT and sales tax ([Paddle](https://paddle.com/pricing)).",
+    "sourceUrl": "https://paddle.com/pricing",
+    "passage": "Paddle acts as your Merchant of Record, automatically handling global VAT, GST, and sales tax compliance."
+  },
+  {
+    "id": "audit-03-multi-price-match",
+    "difficulty": "standard",
+    "humanLabel": "SUPPORTED",
+    "category": "pricing_match",
+    "claim": "Gemini 4 Carbon costs $4.00 per 1M input tokens and $20.00 per 1M output tokens ([Pricing](https://aistudio.google.com/docs/pricing)).",
+    "sourceUrl": "https://aistudio.google.com/docs/pricing",
+    "passage": "Paid tier pricing for Gemini 4 Carbon is $4.00 per 1M input tokens and $20.00 per 1M output tokens."
+  },
+  {
+    "id": "audit-04-numeric-quota-match",
+    "difficulty": "standard",
+    "humanLabel": "SUPPORTED",
+    "category": "numeric_match",
+    "claim": "Firecrawl offers 1,000 free scraping credits per month without a credit card ([Firecrawl](https://firecrawl.dev/pricing)).",
+    "sourceUrl": "https://firecrawl.dev/pricing",
+    "passage": "The Firecrawl free tier includes 1,000 credits per month for scraping and crawling with no credit card required."
+  },
+  {
+    "id": "audit-05-negation-agreement",
+    "difficulty": "standard",
+    "humanLabel": "SUPPORTED",
+    "category": "polarity_agreement",
+    "claim": "Gemini Carbon is not available on the free tier ([Pricing](https://aistudio.google.com/docs/pricing)).",
+    "sourceUrl": "https://aistudio.google.com/docs/pricing",
+    "passage": "Gemini Carbon is not available on the Free tier and requires a paid billing account."
+  },
+  {
+    "id": "audit-06-heavy-paraphrase-supported",
+    "difficulty": "adversarial",
+    "humanLabel": "SUPPORTED",
+    "category": "paraphrase_entailment",
+    "claim": "Customers on the starter package pay nothing up front and incur charges strictly when they exceed base quotas ([Vendor](https://vendor.example/plans)).",
+    "sourceUrl": "https://vendor.example/plans",
+    "passage": "Our entry-level offering carries a zero monthly subscription fee; overage billing applies solely beyond included usage caps."
+  },
+  {
+    "id": "audit-07-unit-conversion-supported",
+    "difficulty": "adversarial",
+    "humanLabel": "SUPPORTED",
+    "category": "unit_conversion",
+    "claim": "Model X charges $0.004 per 1,000 input tokens ([Docs](https://docs.example/rates)).",
+    "sourceUrl": "https://docs.example/rates",
+    "passage": "Model X input token rate is $4.00 per million tokens."
+  },
+  {
+    "id": "audit-08-synonym-supported",
+    "difficulty": "adversarial",
+    "humanLabel": "SUPPORTED",
+    "category": "paraphrase_entailment",
+    "claim": "Single sign-on via SAML is bundled with the corporate tier ([Auth](https://auth.example/sso)).",
+    "sourceUrl": "https://auth.example/sso",
+    "passage": "Enterprise organizations receive federated identity login with SAML 2.0 at no extra fee."
+  },
+  {
+    "id": "audit-09-price-contradiction",
+    "difficulty": "standard",
+    "humanLabel": "CONTRADICTED",
+    "category": "pricing_conflict",
+    "claim": "HubSpot Sales Hub Starter costs $50/seat/month ([HubSpot](https://hubspot.com/pricing)).",
+    "sourceUrl": "https://hubspot.com/pricing",
+    "passage": "HubSpot Sales Hub Starter starts at $20/seat/month billed annually with email tracking and deal pipelines."
+  },
+  {
+    "id": "audit-10-free-tier-polarity-contradiction",
+    "difficulty": "standard",
+    "humanLabel": "CONTRADICTED",
+    "category": "polarity_conflict",
+    "claim": "Gemini Carbon is available on the free tier for developers ([Pricing](https://aistudio.google.com/docs/pricing)).",
+    "sourceUrl": "https://aistudio.google.com/docs/pricing",
+    "passage": "Gemini Carbon is not available on the Free tier. Paid tier pricing is $4.00 per 1M input tokens."
+  },
+  {
+    "id": "audit-11-reverse-polarity-contradiction",
+    "difficulty": "standard",
+    "humanLabel": "CONTRADICTED",
+    "category": "polarity_conflict",
+    "claim": "Qdrant Cloud does not support a free tier for evaluation ([Qdrant](https://qdrant.tech/pricing)).",
+    "sourceUrl": "https://qdrant.tech/pricing",
+    "passage": "Qdrant Cloud offers a free tier with a forever-free 1GB cluster for developers."
+  },
+  {
+    "id": "audit-12-swapped-entity-prices-contradicted",
+    "difficulty": "adversarial",
+    "humanLabel": "CONTRADICTED",
+    "category": "entity_swap",
+    "claim": "Supabase Pro is $69/month and Neon Scale is $25/month ([Comparison](https://db.example/compare)).",
+    "sourceUrl": "https://db.example/compare",
+    "passage": "Supabase Pro is $25/month base, whereas Neon Scale starts at $69/month plus compute."
+  },
+  {
+    "id": "audit-13-scope-qualifier-contradicted",
+    "difficulty": "adversarial",
+    "humanLabel": "CONTRADICTED",
+    "category": "scope_caveat",
+    "claim": "The $20/seat HubSpot Starter rate applies to month-to-month billing without an annual commitment ([HubSpot](https://hubspot.com/pricing)).",
+    "sourceUrl": "https://hubspot.com/pricing",
+    "passage": "The $20/seat HubSpot Starter rate requires an annual commitment; month-to-month billing is higher."
+  },
+  {
+    "id": "audit-14-deprecated-contradicted",
+    "difficulty": "adversarial",
+    "humanLabel": "CONTRADICTED",
+    "category": "semantic_contradiction",
+    "claim": "Legacy v1 REST endpoints remain the recommended choice for new production integrations ([API](https://api.example/v1)).",
+    "sourceUrl": "https://api.example/v1",
+    "passage": "Legacy v1 REST endpoints are deprecated and should be migrated to v2 for all new production integrations."
+  },
+  {
+    "id": "audit-15-unrelated-passage-insufficient",
+    "difficulty": "standard",
+    "humanLabel": "INSUFFICIENT",
+    "category": "missing_evidence",
+    "claim": "AcmeDB Enterprise guarantees a 99.999% uptime SLA and costs $499/month ([Acme](https://acmedb.example/blog)).",
+    "sourceUrl": "https://acmedb.example/blog",
+    "passage": "AcmeDB announced improved query planning and dark mode support in its latest web console update."
+  },
+  {
+    "id": "audit-16-missing-price-insufficient",
+    "difficulty": "standard",
+    "humanLabel": "INSUFFICIENT",
+    "category": "missing_price",
+    "claim": "Neon Launch costs $19/month for up to 10GB storage ([Neon](https://neon.tech/blog)).",
+    "sourceUrl": "https://neon.tech/blog",
+    "passage": "Neon Launch includes autoscaling compute, database branching, and instant point-in-time recovery."
+  },
+  {
+    "id": "audit-17-ungrounded-url-insufficient",
+    "difficulty": "standard",
+    "humanLabel": "INSUFFICIENT",
+    "category": "ungrounded_url",
+    "claim": "CloudDB Serverless starts at $15/month with unlimited reads ([CloudDB](https://clouddb.example/unconsulted)).",
+    "sourceUrl": "https://clouddb.example/home",
+    "passage": "CloudDB Serverless starts at $15/month with unlimited reads."
+  },
+  {
+    "id": "audit-18-future-rumor-insufficient",
+    "difficulty": "adversarial",
+    "humanLabel": "INSUFFICIENT",
+    "category": "hedged_source",
+    "claim": "VendorCo officially lowered Pro plan seats to $12/month worldwide ([News](https://news.example/vendorco)).",
+    "sourceUrl": "https://news.example/vendorco",
+    "passage": "Unconfirmed forum posts speculate VendorCo may test a $12/month Pro plan seat discount later this year, though VendorCo has not confirmed any worldwide price change."
+  },
+  {
+    "id": "audit-19-partial-feature-overlap-insufficient",
+    "difficulty": "adversarial",
+    "humanLabel": "INSUFFICIENT",
+    "category": "lexical_overlap_trap",
+    "claim": "Datadog OpenTelemetry collectors include HIPAA BAA compliance at zero extra cost ([Datadog](https://datadog.example/otel)).",
+    "sourceUrl": "https://datadog.example/otel",
+    "passage": "Datadog OpenTelemetry collectors ingest OTLP traces and metrics; contact sales for HIPAA BAA compliance pricing and terms."
+  },
+  {
+    "id": "audit-20-empty-passage-insufficient",
+    "difficulty": "standard",
+    "humanLabel": "INSUFFICIENT",
+    "category": "empty_passage",
+    "claim": "Next.js 16.4 enables Turbopack persistent caching by default ([Next](https://nextjs.org/blog/next-16-4)).",
+    "sourceUrl": "https://nextjs.org/blog/next-16-4",
+    "passage": ""
+  }
+]
