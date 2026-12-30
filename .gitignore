@@ -28,6 +28,7 @@ data/*.db
 coverage/
 .nyc_output/
 *.tsbuildinfo
+evals/reports/
 
 # Logs & temp
 npm-debug.log*

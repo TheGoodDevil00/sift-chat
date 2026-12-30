@@ -11,7 +11,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "eval": "tsx evals/run-evals.ts",
-    "eval:e2e": "tsx evals/e2e-eval.ts"
+    "eval:e2e": "tsx evals/e2e-eval.ts",
+    "eval:capture": "tsx evals/capture-regression.ts",
+    "bench:retrieval": "tsx evals/benchmark-retrieval.ts",
+    "bench:claims": "tsx evals/benchmark-claims.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.7.0",

@@ -84,6 +84,36 @@ export interface ClientProviderConfig {
     exa?: string;
     firecrawl?: string;
     tavily?: string;
+    brave?: string;
+  };
+}
+
+export interface NormalizedAgentResponse {
+  text: string;
+  thinking?: string;
+  citations: Array<{
+    message_id: string;
+    url: string;
+    canonical_url: string;
+    title: string | null;
+    start_index: number | null;
+    end_index: number | null;
+    source_metadata_json: string | null;
+  }>;
+  sources: Array<{
+    message_id: string;
+    url: string;
+    canonical_url: string;
+    title: string | null;
+    source_metadata_json: string | null;
+  }>;
+  responseId?: string;
+  model?: string;
+  finishReason?: string;
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
   };
 }
 

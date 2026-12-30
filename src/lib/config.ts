@@ -31,6 +31,7 @@ const ConfigSchema = z.object({
   EXA_API_KEY: z.string().optional().default(''),
   FIRECRAWL_API_KEY: z.string().optional().default(''),
   TAVILY_API_KEY: z.string().optional().default(''),
+  BRAVE_API_KEY: z.string().optional().default(''),
 
   DATABASE_PATH: z.string().default('./data/sift.sqlite'),
   PORT: z.coerce.number().default(3000),
@@ -57,6 +58,7 @@ export type AppConfig = {
   exaApiKey: string;
   firecrawlApiKey: string;
   tavilyApiKey: string;
+  braveApiKey: string;
   databasePath: string;
   port: number;
 };
@@ -95,6 +97,7 @@ export function getConfig(): AppConfig {
     EXA_API_KEY: process.env.EXA_API_KEY || '',
     FIRECRAWL_API_KEY: process.env.FIRECRAWL_API_KEY || '',
     TAVILY_API_KEY: process.env.TAVILY_API_KEY || '',
+    BRAVE_API_KEY: process.env.BRAVE_API_KEY || '',
 
     DATABASE_PATH: process.env.DATABASE_PATH || './data/sift.sqlite',
     PORT: process.env.PORT || 3000,
@@ -131,6 +134,7 @@ export function getConfig(): AppConfig {
     exaApiKey: parsed.data.EXA_API_KEY.trim(),
     firecrawlApiKey: parsed.data.FIRECRAWL_API_KEY.trim(),
     tavilyApiKey: parsed.data.TAVILY_API_KEY.trim(),
+    braveApiKey: parsed.data.BRAVE_API_KEY.trim(),
     databasePath: dbPath,
     port: parsed.data.PORT,
   };
@@ -183,6 +187,7 @@ export function getPublicConfigSummary() {
       exa: Boolean(config.exaApiKey),
       firecrawl: Boolean(config.firecrawlApiKey),
       tavily: Boolean(config.tavilyApiKey),
+      brave: Boolean(config.braveApiKey),
     },
     hasAnyKey,
     defaultProvider,
@@ -197,9 +202,4 @@ export function getPublicConfigSummary() {
       openrouter: config.openrouterModel,
     },
   };
-}
-
-export function hasOpenAiKey(): boolean {
-  const config = getConfig();
-  return Boolean(config.openaiApiKey && config.openaiApiKey.length > 0);
 }

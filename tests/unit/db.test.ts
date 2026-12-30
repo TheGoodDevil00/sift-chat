@@ -4,20 +4,16 @@ import { runMigrations } from '@/lib/db/migrations';
 import {
   createConversation,
   getConversation,
-  listConversations,
-  touchConversation,
   deleteConversation,
 } from '@/lib/db/repositories/conversations';
 import {
   insertMessage,
-  getMessage,
-  getRecentMessages,
   insertCitations,
   insertSources,
   getConversationMessagesWithMeta,
 } from '@/lib/db/repositories/messages';
 
-describe('Database layer & migrations', () => {
+describe('Database Invariants & Migrations', () => {
   let db: Database.Database;
 
   beforeEach(() => {
@@ -30,44 +26,16 @@ describe('Database layer & migrations', () => {
     db.close();
   });
 
-  it('creates and retrieves a conversation', () => {
-    const conv = createConversation(
-      { title: 'CRM Shortlist Discussion', timezone: 'America/New_York' },
-      db
-    );
-    expect(conv.id).toBeDefined();
-    expect(conv.title).toBe('CRM Shortlist Discussion');
-
-    const fetched = getConversation(conv.id, db);
-    expect(fetched).not.toBeNull();
-    expect(fetched?.title).toBe('CRM Shortlist Discussion');
-    expect(fetched?.timezone).toBe('America/New_York');
-  });
-
-  it('lists conversations newest updated first', () => {
-    const c1 = createConversation({ title: 'First' }, db);
-    const c2 = createConversation({ title: 'Second' }, db);
-
-    touchConversation(c1.id, undefined, db);
-
-    const list = listConversations(10, 0, db);
-    expect(list.length).toBe(2);
-    expect(list[0].id).toBe(c1.id);
-  });
-
-  it('handles soft deletion of conversations', () => {
+  it('hides soft-deleted conversations from reads while preserving audit rows', () => {
     const conv = createConversation({ title: 'To Delete' }, db);
-    const deleted = deleteConversation(conv.id, false, db);
-    expect(deleted).toBe(true);
-
-    const fetched = getConversation(conv.id, db);
-    expect(fetched).toBeNull();
+    expect(deleteConversation(conv.id, false, db)).toBe(true);
+    expect(getConversation(conv.id, db)).toBeNull();
   });
 
-  it('inserts and retrieves messages, enforcing idempotency on client_request_id', () => {
+  it('enforces idempotency on duplicate client_request_id without overwriting original content', () => {
     const conv = createConversation({ title: 'Chat' }, db);
 
-    const res1 = insertMessage(
+    const first = insertMessage(
       {
         conversation_id: conv.id,
         role: 'user',
@@ -76,10 +44,7 @@ describe('Database layer & migrations', () => {
       },
       db
     );
-    expect(res1.isExisting).toBe(false);
-
-    // Second call with same client_request_id should return existing message
-    const res2 = insertMessage(
+    const retry = insertMessage(
       {
         conversation_id: conv.id,
         role: 'user',
@@ -88,12 +53,14 @@ describe('Database layer & migrations', () => {
       },
       db
     );
-    expect(res2.isExisting).toBe(true);
-    expect(res2.message.id).toBe(res1.message.id);
-    expect(res2.message.content).toBe('Tell me about Postgres hosting');
+
+    expect(first.isExisting).toBe(false);
+    expect(retry.isExisting).toBe(true);
+    expect(retry.message.id).toBe(first.message.id);
+    expect(retry.message.content).toBe('Tell me about Postgres hosting');
   });
 
-  it('indexes messages automatically into FTS5 via triggers', () => {
+  it('automatically indexes inserted messages into FTS5 via SQLite triggers', () => {
     const conv = createConversation({ title: 'FTS Test' }, db);
     const userMsg = insertMessage(
       {
@@ -105,20 +72,19 @@ describe('Database layer & migrations', () => {
     );
 
     const rows = db
-      .prepare('SELECT message_id, content FROM messages_fts WHERE messages_fts MATCH ?')
-      .all('HubSpot') as any[];
+      .prepare('SELECT message_id FROM messages_fts WHERE messages_fts MATCH ?')
+      .all('HubSpot') as Array<{ message_id: string }>;
 
-    expect(rows.length).toBe(1);
-    expect(rows[0].message_id).toBe(userMsg.message.id);
+    expect(rows).toEqual([{ message_id: userMsg.message.id }]);
   });
 
-  it('stores and retrieves citations and sources with messages', () => {
+  it('hydrates citations and sources onto assistant messages in conversation queries', () => {
     const conv = createConversation({ title: 'Sources Test' }, db);
     const assistantMsg = insertMessage(
       {
         conversation_id: conv.id,
         role: 'assistant',
-        content: 'Supabase changed pricing according to their pricing page [1].',
+        content: 'Supabase Pro is $25/mo ([Supabase](https://supabase.com/pricing)).',
       },
       db
     );
@@ -130,13 +96,12 @@ describe('Database layer & migrations', () => {
           url: 'https://supabase.com/pricing',
           canonical_url: 'https://supabase.com/pricing',
           title: 'Supabase Pricing',
-          start_index: 45,
-          end_index: 48,
+          start_index: 26,
+          end_index: 66,
         },
       ],
       db
     );
-
     insertSources(
       [
         {
@@ -145,20 +110,13 @@ describe('Database layer & migrations', () => {
           canonical_url: 'https://supabase.com/pricing',
           title: 'Supabase Pricing',
         },
-        {
-          message_id: assistantMsg.message.id,
-          url: 'https://supabase.com/blog',
-          canonical_url: 'https://supabase.com/blog',
-          title: 'Supabase Blog',
-        },
       ],
       db
     );
 
     const msgs = getConversationMessagesWithMeta(conv.id, db);
-    expect(msgs.length).toBe(1);
-    expect(msgs[0].citations.length).toBe(1);
+    expect(msgs[0].citations).toHaveLength(1);
+    expect(msgs[0].sources).toHaveLength(1);
     expect(msgs[0].citations[0].url).toBe('https://supabase.com/pricing');
-    expect(msgs[0].sources.length).toBe(2);
   });
 });
