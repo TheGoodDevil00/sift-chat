@@ -18,6 +18,7 @@ import { buildAgentInput } from '@/lib/agent/input-builder';
 import { runManager } from '@/lib/agent/run-manager';
 import { replayRun } from '@/lib/agent/replay';
 import { createSseStream } from '@/lib/agent/sse';
+import { ExecutionTracer } from '@/lib/telemetry/trace';
 import { randomUUID } from 'crypto';
 import type { Conversation, Message } from '@/types/chat';
 
@@ -57,8 +58,6 @@ async function replayExistingReply(
   }
 
   if (existingReply.status !== 'complete') {
-    // A failed/interrupted row is a retryable attempt, not a terminal answer.
-    // The caller will reuse this assistant id and start a fresh run for it.
     return null;
   }
 
@@ -83,8 +82,10 @@ async function replayExistingReply(
 
 export async function POST(req: NextRequest) {
   try {
+    const valStart = Date.now();
     const json = await req.json().catch(() => null);
     const validation = validateChatRequest(json);
+    const valDurationMs = Date.now() - valStart;
 
     if (!validation.success) {
       return NextResponse.json(
@@ -95,16 +96,30 @@ export async function POST(req: NextRequest) {
 
     const { message, timezone, clientRequestId, providerConfig } = validation.data;
     const requestedConversationId = validation.data.conversationId;
+    const correlationId = req.headers.get('x-correlation-id') || clientRequestId;
+
+    const tracer = new ExecutionTracer({
+      requestId: clientRequestId,
+      correlationId,
+      conversationId: requestedConversationId || 'pending',
+      provider: providerConfig?.provider || 'openai',
+      model: providerConfig?.model || 'default',
+    });
+    tracer.recordSpan('request.validation', valDurationMs, {
+      timezone,
+      messageLength: message.length,
+    });
+
+    const idemSpan = tracer.startSpan('idempotency.check');
 
     let conv: Conversation;
     let userMessage: Message;
     let retryAssistantId: string | undefined;
 
-    // Check idempotency before creating anything, so a retry does not leave an
-    // empty conversation behind.
     const existingUser = getMessageByClientRequestId(clientRequestId);
     if (existingUser) {
       if (requestedConversationId && requestedConversationId !== existingUser.conversation_id) {
+        idemSpan.end('ERROR', { conflict: 'conversation_mismatch' });
         return NextResponse.json(
           {
             error: 'This clientRequestId belongs to a different conversation.',
@@ -115,6 +130,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (existingUser.content !== message) {
+        idemSpan.end('ERROR', { conflict: 'content_mismatch' });
         return NextResponse.json(
           {
             error: 'This clientRequestId was already used with different message content.',
@@ -126,6 +142,7 @@ export async function POST(req: NextRequest) {
 
       const existingConversation = getConversation(existingUser.conversation_id);
       if (!existingConversation) {
+        idemSpan.end('ERROR', { conflict: 'conversation_not_found' });
         return NextResponse.json(
           { error: 'Conversation not found for existing request', code: 'CONVERSATION_NOT_FOUND' },
           { status: 404 }
@@ -137,23 +154,24 @@ export async function POST(req: NextRequest) {
       touchConversation(conv.id, { timezone });
 
       const replayed = await replayExistingReply(conv, userMessage, clientRequestId, req);
-      if (replayed) return replayed;
+      if (replayed) {
+        idemSpan.end('OK', { replayed: true });
+        return replayed;
+      }
 
-      // A failed/interrupted assistant row is reused so the retry does not
-      // create a second assistant message for the same user turn.
       const retryReply = getMessageByClientRequestId(`${clientRequestId}:assistant`);
       if (retryReply && retryReply.status !== 'complete') {
         retryAssistantId = retryReply.id;
       }
 
-      // The user turn exists but no assistant row does (for example a crash
-      // between the two inserts). Recover by running the existing turn once.
       const competingRun = runManager.getRun(conv.id);
       if (
         competingRun &&
+        competingRun.status === 'running' &&
         (competingRun.userMessageId !== userMessage.id ||
           (retryAssistantId && competingRun.assistantMessageId !== retryAssistantId))
       ) {
+        idemSpan.end('ERROR', { conflict: 'conversation_busy' });
         return NextResponse.json(
           {
             error: 'Another response is already being generated for this conversation.',
@@ -162,9 +180,11 @@ export async function POST(req: NextRequest) {
           { status: 409 }
         );
       }
+      idemSpan.end('OK', { retry: true, reusedAssistantRow: Boolean(retryAssistantId) });
     } else {
       const found = requestedConversationId ? getConversation(requestedConversationId) : null;
       if (requestedConversationId && !found) {
+        idemSpan.end('ERROR', { conflict: 'conversation_not_found' });
         return NextResponse.json(
           { error: 'Conversation not found', code: 'CONVERSATION_NOT_FOUND' },
           { status: 404 }
@@ -182,43 +202,85 @@ export async function POST(req: NextRequest) {
       });
       userMessage = userMsgResult.message;
 
-      // Extremely unlikely within a single process, but guard against a race
-      // between two identical requests passing the lookup above.
       if (userMsgResult.isExisting) {
         const replayed = await replayExistingReply(conv, userMessage, clientRequestId, req);
-        if (replayed) return replayed;
+        if (replayed) {
+          idemSpan.end('OK', { replayed: true });
+          return replayed;
+        }
         const retryReply = getMessageByClientRequestId(`${clientRequestId}:assistant`);
         if (retryReply && retryReply.status !== 'complete') {
           retryAssistantId = retryReply.id;
         }
       }
+      idemSpan.end('OK', { replayed: false, isNewConversation: !found });
     }
 
-    // Load recent messages (up to 10 previous messages in this conversation)
+    tracer.setContext({
+      conversationId: conv.id,
+      userMessageId: userMessage.id,
+    });
+
+    // Load recent messages
     const recentMessages = getRecentMessages(conv.id, 10).filter(
       (m) => m.id !== userMessage.id
     );
 
-    // Retrieve relevant historical conversation evidence across all history
+    // Temporal resolution + hybrid history retrieval
+    const retrievalSpan = tracer.startSpan('history.retrieval');
+    const nowRef = new Date();
     const historyResult = retrieveRelevantHistory(
       message,
       timezone,
       conv.id,
       userMessage.id,
-      new Date()
+      nowRef
     );
+    tracer.recordSpan('temporal.resolution', 0, {
+      hasDate: historyResult.temporal.hasDate,
+      resolvedDisplay: historyResult.temporal.resolvedDisplay || 'none',
+      confidence: historyResult.temporal.confidence,
+    });
+    retrievalSpan.end('OK', {
+      mode: historyResult.retrievalMode,
+      excerptsCount: historyResult.excerpts.length,
+      confidence: historyResult.confidence,
+      tokensUsed: historyResult.totalTokensUsed,
+    });
+    tracer.setRetrieval({
+      mode: historyResult.retrievalMode,
+      temporalResolved: historyResult.temporal.resolvedDisplay,
+      temporalConfidence: historyResult.temporal.confidence,
+      confidence: historyResult.confidence,
+      topicMatched: historyResult.topicMatched,
+      excerptsCount: historyResult.excerpts.length,
+      tokensUsed: historyResult.totalTokensUsed,
+      tokenBudget: 1200,
+      dayTruncated: Boolean(historyResult.dayTruncated),
+      references: historyResult.excerpts.map((e) => ({
+        messageId: e.messageId,
+        conversationId: e.conversationId,
+        role: e.role,
+        createdAt: e.createdAt,
+        matchReason: e.matchReason,
+      })),
+    });
 
-    // Classify user intent
-    const { intent: _intent, requiresSearch } = classifyIntent(
+    // Intent classification
+    const intentSpan = tracer.startSpan('intent.classification');
+    const { intent, requiresSearch } = classifyIntent(
       message,
       historyResult.temporal.hasDate
     );
+    intentSpan.end('OK', { intent, requiresSearch });
+    tracer.setContext({ intent, requiresSearch });
 
-    // Build bounded agent input
+    // Prompt assembly
+    const promptSpan = tracer.startSpan('prompt.assembly');
     const preparedInput = buildAgentInput({
       userMessage: message,
       userTimezone: timezone,
-      referenceDate: new Date(),
+      referenceDate: nowRef,
       recentMessages,
       historicalExcerpts: historyResult.excerpts,
       temporal: historyResult.temporal,
@@ -227,15 +289,17 @@ export async function POST(req: NextRequest) {
       missingTopicExplanation: historyResult.missingTopicExplanation,
       dayTruncated: historyResult.dayTruncated,
       truncationNote: historyResult.truncationNote,
-      intent: _intent,
+      intent,
+    });
+    promptSpan.end('OK', {
+      recentMessagesCount: recentMessages.length,
+      inputItemsCount: preparedInput.inputItems.length,
     });
 
     const assistantMessageId = retryAssistantId || randomUUID();
+    tracer.setContext({ assistantMessageId });
     const { response, writeEvent, close } = createSseStream();
 
-    // Start background run managed by RunManager.
-    // This runs completely independently of the HTTP request, surviving page reloads
-    // and allowing users to navigate between threads concurrently.
     runManager.startRun({
       conversationId: conv.id,
       userMessageId: userMessage.id,
@@ -245,12 +309,12 @@ export async function POST(req: NextRequest) {
       timezone,
       clientRequestId,
       reuseAssistantMessage: Boolean(retryAssistantId),
+      tracer,
       initialSubscriber: (event) => {
         writeEvent(event);
       },
     });
 
-    // When the client disconnects or aborts the HTTP request, clean up only the listener.
     req.signal.addEventListener('abort', () => {
       close();
     });

@@ -1,13 +1,10 @@
 import { runManager, type ActiveRun } from './run-manager';
+import { getMessageCitations, getMessageSources } from '@/lib/db/repositories/messages';
 import type { ChatEvent } from '@/types/chat';
 
 /**
- * Replay a run to a newly connected client and, if it is still running,
- * subscribe it to future events. Returns an unsubscribe function.
- *
- * Used by both the background-stream endpoint and idempotent retries of POST
- * /api/chat so a duplicate request attaches to the original run instead of
- * starting a second model call.
+ * Replay a run (live in-memory OR hydrated from durable SQLite state) to a newly
+ * connected client and, if still running, subscribe it to future events.
  */
 export async function replayRun(
   run: ActiveRun,
@@ -41,15 +38,34 @@ export async function replayRun(
   }
 
   if (run.status === 'completed') {
+    const citations =
+      run.finalResult?.citations || getMessageCitations(run.assistantMessageId);
+    const sources =
+      run.finalResult?.sources || getMessageSources(run.assistantMessageId);
     await writeEvent({
       type: 'complete',
       assistantMessageId: run.assistantMessageId,
-      citations: run.finalResult?.citations || [],
-      sources: run.finalResult?.sources || [],
+      citations,
+      sources,
       createdAt: run.completedAt || new Date().toISOString(),
       timezoneUsed: run.timezone,
       thinking: null,
       text: run.accumulatedText,
+    });
+    return () => {};
+  }
+
+  if (run.status === 'interrupted_recoverable') {
+    if (run.accumulatedText) {
+      await writeEvent({ type: 'delta', text: run.accumulatedText });
+    }
+    await writeEvent({
+      type: 'error',
+      code: run.error?.code || 'RUN_INTERRUPTED_BY_RESTART',
+      message:
+        run.error?.message ||
+        'Server restarted while this task was running. Retry to resume safely.',
+      retryable: true,
     });
     return () => {};
   }
