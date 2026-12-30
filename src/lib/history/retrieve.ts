@@ -1,8 +1,20 @@
 import type Database from 'better-sqlite3';
 import { getDb } from '../db/client';
-import { resolveTemporalReference, formatZonedDate } from './temporal';
+import { resolveTemporalReference } from './temporal';
 import { searchMessagesFts, extractFtsQueryTerms } from './fts';
+import {
+  searchMessagesSemantic,
+  computeLocalEmbedding,
+  cosineSimilarity,
+} from './embeddings';
+import { estimateTokens } from '../text';
 import type { HistoryExcerpt, TemporalResolution, Message } from '@/types/chat';
+
+export type RetrievalMode = 'lexical' | 'hybrid';
+
+export interface HistoryRetrievalOptions {
+  mode?: RetrievalMode;
+}
 
 export interface HistoryRetrievalResult {
   temporal: TemporalResolution;
@@ -17,6 +29,8 @@ export interface HistoryRetrievalResult {
   totalDayMessages?: number;
   packedDayMessages?: number;
   truncationNote?: string;
+  retrievalMode: RetrievalMode;
+  latencyMs: number;
 }
 
 const CALENDAR_META_WORDS = new Set([
@@ -26,11 +40,9 @@ const CALENDAR_META_WORDS = new Set([
   'happen', 'happened', 'session', 'sessions', 'notes', 'summary', 'summarize',
   'review', 'remember', 'question', 'questions', 'answer', 'answers',
   'decide', 'decided', 'decision', 'spoke', 'history', 'earlier', 'previously',
-  // Greetings & conversational fillers
   'hello', 'hi', 'hey', 'howdy', 'greetings', 'sup', 'thanks', 'thank',
   'please', 'help', 'welcome', 'good', 'morning', 'afternoon', 'evening',
   'bye', 'goodbye', 'okay', 'ok', 'yes', 'no',
-  // Weekdays & relative
   'mon', 'monday', 'tue', 'tuesday', 'wed', 'wednesday', 'thu', 'thursday',
   'fri', 'friday', 'sat', 'saturday', 'sun', 'sunday',
   'yesterday', 'today', 'tomorrow', 'day', 'days', 'week', 'weeks',
@@ -38,11 +50,9 @@ const CALENDAR_META_WORDS = new Set([
   'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
   'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen',
   'eighteen', 'nineteen', 'twenty',
-  // Months
   'january', 'jan', 'february', 'feb', 'march', 'mar', 'april', 'apr',
   'may', 'june', 'jun', 'july', 'jul', 'august', 'aug', 'september', 'sep',
   'october', 'oct', 'november', 'nov', 'december', 'dec',
-  // Inquiry / Freshness meta words (not domain topics)
   'correct', 'true', 'accurate', 'valid', 'case', 'still',
   'changed', 'changes', 'changing', 'pricing', 'prices', 'price',
   'shipping', 'shipped', 'updates', 'update', 'updating', 'new', 'latest',
@@ -52,13 +62,8 @@ const CALENDAR_META_WORDS = new Set([
 function isCalendarOrMetaToken(t: string): boolean {
   const lower = t.toLowerCase();
   if (CALENDAR_META_WORDS.has(lower)) return true;
-  // Numeric tokens like "3", "2026", "3rd"
   if (/^\d+(?:st|nd|rd|th)?$/i.test(lower)) return true;
   return false;
-}
-
-function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
 }
 
 export function retrieveRelevantHistory(
@@ -67,8 +72,11 @@ export function retrieveRelevantHistory(
   currentConversationId?: string | null,
   excludeMessageId?: string | null,
   referenceDate = new Date(),
-  dbInstance?: Database.Database
+  dbInstance?: Database.Database,
+  options?: HistoryRetrievalOptions
 ): HistoryRetrievalResult {
+  const startedAt = Date.now();
+  const mode: RetrievalMode = options?.mode || 'hybrid';
   const db = dbInstance || getDb();
   const temporal = resolveTemporalReference(userQuery, userTimezone, referenceDate);
 
@@ -77,26 +85,31 @@ export function retrieveRelevantHistory(
   const substantiveTerms = allTerms.filter((t) => !isCalendarOrMetaToken(t));
   const isTopicQuery = substantiveTerms.length > 0;
 
-  // Candidate pool keyed by message ID
   interface Candidate {
     message: Message;
     ftsRank?: number;
+    ftsOrder?: number;
+    semanticSimilarity?: number;
+    semanticOrder?: number;
     termMatches: number;
     isDateMatch: boolean;
     isPair: boolean;
-    /** True for an out-of-window turn adjacent to an in-window message. */
     pairedWithDate: boolean;
     reason: 'fts' | 'date' | 'entity' | 'recent';
   }
   const candidateMap = new Map<string, Candidate>();
 
-  // Helper to register or update a candidate
   const registerCandidate = (
     msg: Message,
     reason: 'fts' | 'date' | 'entity' | 'recent',
     isDateMatch: boolean,
-    ftsRank?: number,
-    isPair = false
+    opts?: {
+      ftsRank?: number;
+      ftsOrder?: number;
+      semanticSimilarity?: number;
+      semanticOrder?: number;
+      isPair?: boolean;
+    }
   ) => {
     if (excludeMessageId && msg.id === excludeMessageId) return;
 
@@ -105,56 +118,104 @@ export function retrieveRelevantHistory(
     const termMatches = substantiveTerms.filter((t) => contentLower.includes(t.toLowerCase())).length;
 
     if (existing) {
-      if (ftsRank !== undefined && (existing.ftsRank === undefined || ftsRank < existing.ftsRank)) {
-        existing.ftsRank = ftsRank;
+      if (
+        opts?.ftsRank !== undefined &&
+        (existing.ftsRank === undefined || opts.ftsRank < existing.ftsRank)
+      ) {
+        existing.ftsRank = opts.ftsRank;
+      }
+      if (opts?.ftsOrder !== undefined) {
+        existing.ftsOrder =
+          existing.ftsOrder === undefined ? opts.ftsOrder : Math.min(existing.ftsOrder, opts.ftsOrder);
+      }
+      if (
+        opts?.semanticSimilarity !== undefined &&
+        (existing.semanticSimilarity === undefined ||
+          opts.semanticSimilarity > existing.semanticSimilarity)
+      ) {
+        existing.semanticSimilarity = opts.semanticSimilarity;
+      }
+      if (opts?.semanticOrder !== undefined) {
+        existing.semanticOrder =
+          existing.semanticOrder === undefined
+            ? opts.semanticOrder
+            : Math.min(existing.semanticOrder, opts.semanticOrder);
       }
       if (isDateMatch) existing.isDateMatch = true;
       existing.termMatches = Math.max(existing.termMatches, termMatches);
-      // A message can be both a date/FTS candidate and the paired turn of
-      // another candidate. Marking it as a pair must survive that merge:
-      // otherwise the adjacent answer is dropped by the relevance floor.
-      if (isPair) existing.isPair = true;
+      if (opts?.isPair) existing.isPair = true;
     } else {
       candidateMap.set(msg.id, {
         message: msg,
-        ftsRank,
+        ftsRank: opts?.ftsRank,
+        ftsOrder: opts?.ftsOrder,
+        semanticSimilarity: opts?.semanticSimilarity,
+        semanticOrder: opts?.semanticOrder,
         termMatches,
         isDateMatch,
-        isPair,
+        isPair: Boolean(opts?.isPair),
         pairedWithDate: false,
         reason,
       });
     }
   };
 
-  // 2. Candidate Source A: FTS search across all messages using substantive topic terms ONLY
-  // For pure recall queries with no substantive terms (e.g. "What did I ask you on 3 November?"),
-  // DO NOT run FTS on meta/calendar words ("ask", "november", "answer", "still", "correct"),
-  // as matching an unrelated message ("That is correct.") would poison the recall candidate pool.
+  const loadMessageById = (id: string): Message | undefined =>
+    db
+      .prepare(`
+        SELECT id, conversation_id, role, content, created_at, status, client_request_id, model, provider_response_id, usage_json
+        FROM messages
+        WHERE id = ? AND status != 'failed'
+      `)
+      .get(id) as Message | undefined;
+
+  const checkInDateWindow = (createdAt: string): boolean => {
+    if (!temporal.hasDate || !temporal.startDate || !temporal.endDate) return false;
+    const t = new Date(createdAt).getTime();
+    return t >= temporal.startDate.getTime() && t <= temporal.endDate.getTime();
+  };
+
+  // 2. Candidate Source A: SQLite FTS5 BM25 lexical search (substantive topic terms only)
   if (substantiveTerms.length > 0) {
     const ftsMatches = searchMessagesFts(substantiveTerms, 50, db);
-    for (const match of ftsMatches) {
-      if (excludeMessageId && match.messageId === excludeMessageId) continue;
-      const msg = db
-        .prepare(`
-          SELECT id, conversation_id, role, content, created_at, status, client_request_id, model, provider_response_id, usage_json
-          FROM messages
-          WHERE id = ? AND status != 'failed'
-        `)
-        .get(match.messageId) as Message | undefined;
-
+    ftsMatches.forEach((match, idx) => {
+      if (excludeMessageId && match.messageId === excludeMessageId) return;
+      const msg = loadMessageById(match.messageId);
       if (msg) {
-        let isDate = false;
-        if (temporal.hasDate && temporal.startDate && temporal.endDate) {
-          const createdAtTime = new Date(msg.created_at).getTime();
-          isDate = createdAtTime >= temporal.startDate.getTime() && createdAtTime <= temporal.endDate.getTime();
-        }
-        registerCandidate(msg, 'fts', isDate, match.rank, false);
+        registerCandidate(msg, 'fts', checkInDateWindow(msg.created_at), {
+          ftsRank: match.rank,
+          ftsOrder: idx + 1,
+        });
       }
-    }
+    });
   }
 
-  // 3. Candidate Source B: Temporal date window query
+  // 3. Candidate Source B: Hybrid Semantic Retrieval (dense embedding cosine similarity)
+  // Runs only for topic queries in hybrid mode so pure calendar recalls ("What did I ask on 3 Nov?")
+  // stay exact and never pull unrelated dates.
+  if (mode === 'hybrid' && isTopicQuery) {
+    const semanticQuery = substantiveTerms.join(' ');
+    const semanticMatches = searchMessagesSemantic(semanticQuery, {
+      limit: 30,
+      minSimilarity: 0.28,
+      startIso: temporal.hasDate && temporal.startDate ? temporal.startDate.toISOString() : undefined,
+      endIso: temporal.hasDate && temporal.endDate ? temporal.endDate.toISOString() : undefined,
+      excludeMessageId,
+      dbInstance: db,
+    });
+
+    semanticMatches.forEach((match, idx) => {
+      const msg = loadMessageById(match.messageId);
+      if (msg) {
+        registerCandidate(msg, 'entity', checkInDateWindow(msg.created_at), {
+          semanticSimilarity: match.similarity,
+          semanticOrder: idx + 1,
+        });
+      }
+    });
+  }
+
+  // 4. Candidate Source C: Temporal date window query
   let totalDayCandidates = 0;
   if (temporal.hasDate && temporal.startDate && temporal.endDate) {
     const startIso = temporal.startDate.toISOString();
@@ -173,39 +234,41 @@ export function retrieveRelevantHistory(
     for (const msg of dateRows) {
       if (excludeMessageId && msg.id === excludeMessageId) continue;
       totalDayCandidates++;
-      registerCandidate(msg, 'date', true, undefined, false);
+      registerCandidate(msg, 'date', true);
     }
   }
 
-  // 4. Candidate Source C: Conversation pairs for high-signal candidates
-  // Fetch adjacent conversational turns (e.g. user question for assistant answer, or vice-versa)
+  // 5. Candidate Source D: Conversation pairs for high-signal candidates
   const initialCandidates = Array.from(candidateMap.values());
   for (const cand of initialCandidates) {
-    // Only pull pairs for candidates that have topical signal. Date-only
-    // candidates already bring the whole window when nothing matches, so
-    // they need no extra neighbour lookup.
-    if (isTopicQuery && cand.termMatches === 0 && cand.ftsRank === undefined) continue;
+    const hasTopicalSignal =
+      cand.termMatches > 0 ||
+      cand.ftsRank !== undefined ||
+      (cand.semanticSimilarity !== undefined && cand.semanticSimilarity >= 0.34);
+    if (isTopicQuery && !hasTopicalSignal) continue;
 
     const pair = db
       .prepare(`
         SELECT id, conversation_id, role, content, created_at, status, client_request_id, model, provider_response_id, usage_json
         FROM messages
-        WHERE conversation_id = ? AND status != 'failed' AND id != ?
+        WHERE conversation_id = ?
+          AND status != 'failed'
+          AND id != ?
+          AND role != ?
+          AND ABS(strftime('%s', created_at) - strftime('%s', ?)) <= 900
         ORDER BY ABS(strftime('%s', created_at) - strftime('%s', ?)) ASC
         LIMIT 1
       `)
-      .get(cand.message.conversation_id, cand.message.id, cand.message.created_at) as Message | undefined;
+      .get(
+        cand.message.conversation_id,
+        cand.message.id,
+        cand.message.role,
+        cand.message.created_at,
+        cand.message.created_at
+      ) as Message | undefined;
 
     if (pair) {
-      let isPairDate = false;
-      if (temporal.hasDate && temporal.startDate && temporal.endDate) {
-        const t = new Date(pair.created_at).getTime();
-        isPairDate = t >= temporal.startDate.getTime() && t <= temporal.endDate.getTime();
-      }
-      // Register even when the neighbour is already a candidate (for example
-      // inside a date window) so it is flagged as paired context and survives
-      // the relevance floor.
-      registerCandidate(pair, cand.reason, isPairDate, undefined, true);
+      registerCandidate(pair, cand.reason, checkInDateWindow(pair.created_at), { isPair: true });
       if (cand.isDateMatch) {
         const registered = candidateMap.get(pair.id);
         if (registered) registered.pairedWithDate = true;
@@ -213,57 +276,78 @@ export function retrieveRelevantHistory(
     }
   }
 
-  // 5. Score Candidates with Relevance-First Ranking and Relevance Floor
+  // 6. Score Candidates with Reciprocal Rank Fusion (RRF) + Window-Scoped Relevance Floor
   interface ScoredCandidate {
     candidate: Candidate;
     score: number;
     lexicalScore: number;
+    semanticScore: number;
     temporalScore: number;
   }
 
   const scoredList: ScoredCandidate[] = [];
+  const RRF_K = 60;
 
-  // Scope the relevance floor to the resolved date window. A query whose
-  // subject words appear only in an unrelated month must not delete the day the
-  // user actually named: date is the primary signal there, topic only ranks.
   const dateWindowCandidates = Array.from(candidateMap.values()).filter((c) => c.isDateMatch);
   const hasDateWindow = temporal.hasDate && dateWindowCandidates.length > 0;
-  const hasInWindowTopicHits = dateWindowCandidates.some(
+
+  // Lexical anchor inside the date window
+  const hasInWindowLexicalHits = dateWindowCandidates.some(
     (c) => c.ftsRank !== undefined || c.termMatches > 0
   );
+  // Strong semantic anchor inside the date window (e.g. "Neon and Supabase" for "Postgres hosting")
+  const hasInWindowSemanticHits =
+    mode === 'hybrid' &&
+    dateWindowCandidates.some(
+      (c) => c.semanticSimilarity !== undefined && c.semanticSimilarity >= 0.38
+    );
+  const hasInWindowTopicHits = hasInWindowLexicalHits || hasInWindowSemanticHits;
 
-  // Topic hits anywhere in the archive. Only consulted when no date window
-  // resolved, where it is the only relevance signal available.
   const hasAnyTopicHits =
     substantiveTerms.length > 0 &&
-    Array.from(candidateMap.values()).some((c) => {
-      return c.ftsRank !== undefined || c.termMatches > 0;
-    });
+    Array.from(candidateMap.values()).some(
+      (c) =>
+        c.ftsRank !== undefined ||
+        c.termMatches > 0 ||
+        (c.semanticSimilarity !== undefined && c.semanticSimilarity >= 0.28)
+    );
 
   for (const cand of candidateMap.values()) {
-    // A. Lexical Relevance
-    // BM25 rank in SQLite is negative where more negative = better match
+    // A. Lexical score
     let lexicalScore = 0;
     if (cand.ftsRank !== undefined) {
       lexicalScore += Math.max(0, -cand.ftsRank * 10);
     }
     if (substantiveTerms.length > 0) {
-      const matchRatio = cand.termMatches / substantiveTerms.length;
-      lexicalScore += matchRatio * 100;
+      lexicalScore += (cand.termMatches / substantiveTerms.length) * 100;
     }
 
-    // B. Temporal Alignment
+    // B. Semantic score (hybrid mode)
+    let semanticScore = 0;
+    if (mode === 'hybrid' && cand.semanticSimilarity !== undefined) {
+      semanticScore = cand.semanticSimilarity * 85;
+    }
+
+    // C. Reciprocal Rank Fusion bonus when combining ranked lists
+    let rrfBonus = 0;
+    if (cand.ftsOrder !== undefined) {
+      rrfBonus += (1 / (RRF_K + cand.ftsOrder)) * 600;
+    }
+    if (cand.semanticOrder !== undefined) {
+      rrfBonus += (1 / (RRF_K + cand.semanticOrder)) * 500;
+    }
+
+    const relevanceSignal = lexicalScore + semanticScore;
+
+    // D. Temporal alignment
     let temporalScore = 0;
     if (cand.isDateMatch) {
-      // Synergy: if both date AND topic match, award high temporal bonus
-      temporalScore = lexicalScore > 0 ? 100 : 50;
+      temporalScore = relevanceSignal > 0 ? 100 : 50;
 
-      // 1. Current conversation bonus: strongest signal for "what did I ask you"
       if (currentConversationId && cand.message.conversation_id === currentConversationId) {
         temporalScore += 40;
       }
 
-      // 2. Intra-day recency bonus: within the day window, later messages score up to +40 higher
       if (temporal.startDate && temporal.endDate) {
         const startMs = temporal.startDate.getTime();
         const endMs = temporal.endDate.getTime();
@@ -274,30 +358,20 @@ export function retrieveRelevantHistory(
         }
       }
 
-      // 3. User question slight nudge (+2) within the same timestamp turn
       if (cand.message.role === 'user') {
         temporalScore += 2;
       }
     }
 
-    // C. Relevance Floor Check
+    // E. Relevance Floor Check
     if (hasDateWindow) {
-      // A resolved date scopes the answer. Matches from outside the window are
-      // not evidence about that date, unless the turn is adjacent context for
-      // a message inside the window (conversation starting just before midnight).
       if (!cand.isDateMatch && !cand.pairedWithDate) {
         continue;
       }
-
-      // Inside the window, drop unrelated chatter only when the window also
-      // contains a topical anchor. If the day has no lexical overlap at all
-      // (the user's words differ from the transcript), keep the whole day
-      // rather than returning a different conversation.
-      if (cand.isDateMatch && hasInWindowTopicHits && lexicalScore <= 0 && !cand.isPair) {
+      if (cand.isDateMatch && hasInWindowTopicHits && relevanceSignal <= 0 && !cand.isPair) {
         continue;
       }
-    } else if (hasAnyTopicHits && lexicalScore <= 0) {
-      // No date window: retain paired context for topical candidates, drop the rest.
+    } else if (hasAnyTopicHits && relevanceSignal <= 0) {
       if (cand.isPair) {
         lexicalScore = 20;
       } else {
@@ -305,37 +379,39 @@ export function retrieveRelevantHistory(
       }
     }
 
-    let finalScore = lexicalScore + temporalScore;
+    let finalScore = lexicalScore + semanticScore + rrfBonus + temporalScore;
     if (cand.isPair && !cand.isDateMatch) {
-      finalScore *= 0.85; // slightly discount paired context only for out-of-date FTS matches
+      finalScore *= 0.85;
     }
 
     scoredList.push({
       candidate: cand,
       score: finalScore,
       lexicalScore,
+      semanticScore,
       temporalScore,
     });
   }
 
-  // 6. Sort by Score DESC, then recency DESC (newest turns prioritized under truncation)
+  // 7. Sort by Score DESC, then recency DESC
   scoredList.sort((a, b) => {
     if (Math.abs(b.score - a.score) > 0.001) {
       return b.score - a.score;
     }
-    return new Date(b.candidate.message.created_at).getTime() - new Date(a.candidate.message.created_at).getTime();
+    return (
+      new Date(b.candidate.message.created_at).getTime() -
+      new Date(a.candidate.message.created_at).getTime()
+    );
   });
 
-  // 7. Token Budget Packing & Deduplication
-  // Budget: 1,200 tokens (~4,800 characters) max for historical context
-  // Cap individual excerpt length to 800 characters (~200 tokens)
-  // Cap count raised to 25 so token budget (1,200 tokens) governs packing rather than an arbitrary count cap
+  // 8. Token Budget Packing & Context Deduplication (exact + near-duplicate semantic dedup)
   const MAX_HISTORY_TOKENS = 1200;
   const MAX_EXCERPT_CHARS = 800;
   const MAX_EXCERPTS_COUNT = 25;
 
   const selectedExcerpts: HistoryExcerpt[] = [];
   const seenContentHashes = new Set<string>();
+  const selectedVectors: number[][] = [];
   let totalTokensUsed = 0;
   let hitBudgetLimit = false;
 
@@ -346,11 +422,22 @@ export function retrieveRelevantHistory(
     }
 
     const rawContent = item.candidate.message.content.trim();
-    // Content-based deduplication: normalize whitespace
     const contentKey = rawContent.replace(/\s+/g, ' ').slice(0, 100);
     if (seenContentHashes.has(contentKey)) continue;
 
-    // Truncate long individual excerpts
+    // Near-duplicate check across different conversations in hybrid mode
+    // (never deduplicate user/assistant pairs within the same conversation)
+    let excerptVec: number[] | null = null;
+    if (mode === 'hybrid' && rawContent.length >= 60) {
+      excerptVec = computeLocalEmbedding(rawContent);
+      const isNearDuplicate = selectedExcerpts.some((existing, idx) => {
+        if (existing.conversationId === item.candidate.message.conversation_id) return false;
+        const prevVec = selectedVectors[idx];
+        return prevVec && cosineSimilarity(excerptVec!, prevVec) >= 0.94;
+      });
+      if (isNearDuplicate) continue;
+    }
+
     let excerptContent = rawContent;
     if (excerptContent.length > MAX_EXCERPT_CHARS) {
       excerptContent = `${excerptContent.slice(0, MAX_EXCERPT_CHARS)}\n[... content truncated for context budget ...]`;
@@ -363,6 +450,7 @@ export function retrieveRelevantHistory(
     }
 
     seenContentHashes.add(contentKey);
+    selectedVectors.push(excerptVec || []);
     totalTokensUsed += itemTokens;
 
     selectedExcerpts.push({
@@ -375,10 +463,12 @@ export function retrieveRelevantHistory(
     });
   }
 
-  // 8. Re-sort chronologically for reading coherence
-  selectedExcerpts.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  // 9. Re-sort chronologically for reading coherence
+  selectedExcerpts.sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
 
-  // 9. Determine Confidence, Grounding Status, and Truncation Signals
+  // 10. Determine Confidence, Grounding Status, and Truncation Signals
   const hasMatch = selectedExcerpts.length > 0;
   const totalScoredDayMessages = scoredList.filter((s) => s.candidate.isDateMatch).length;
   const selectedDayExcerptsCount = selectedExcerpts.filter((e) => {
@@ -409,9 +499,10 @@ export function retrieveRelevantHistory(
   if (hasMatch) {
     if (isTopicQuery) {
       if (hasDateWindow) {
-        // The date is exact, so evidence inside it is trustworthy. Topic word
-        // overlap upgrades that from "the day you asked about" to a matched topic.
-        if (hasInWindowTopicHits) {
+        // Explicit lexical overlap earns 'high' + topicMatched.
+        // Pure semantic/date match without lexical wording overlap stays 'medium'
+        // so we never overclaim exact lexical match when wording differs.
+        if (hasInWindowLexicalHits) {
           confidence = 'high';
           topicMatched = true;
         } else {
@@ -423,7 +514,7 @@ export function retrieveRelevantHistory(
         if (topHit && topHit.temporalScore > 0 && topHit.lexicalScore > 0) {
           confidence = 'high';
           topicMatched = true;
-        } else if (topHit && topHit.lexicalScore > 0) {
+        } else if (topHit && (topHit.lexicalScore > 0 || topHit.semanticScore >= 25)) {
           confidence = 'medium';
           topicMatched = true;
         } else {
@@ -431,13 +522,10 @@ export function retrieveRelevantHistory(
         }
       }
     } else {
-      // Pure recall / topic-less query
       if (dayTruncated) {
-        // The day held more messages than fit in context budget
         confidence = 'low';
         topicMatched = false;
       } else {
-        // Complete day history fits within context budget
         confidence = 'high';
         topicMatched = true;
       }
@@ -455,12 +543,12 @@ export function retrieveRelevantHistory(
   let searchSummary = '';
   if (temporal.hasDate) {
     if (hasMatch) {
-      searchSummary = `Searched for date: ${temporal.resolvedDisplay}. Found ${selectedExcerpts.length} prior message records (confidence: ${confidence}${dayTruncated ? ', truncated' : ''}).`;
+      searchSummary = `Searched (${mode}) for date: ${temporal.resolvedDisplay}. Found ${selectedExcerpts.length} prior message records (confidence: ${confidence}${dayTruncated ? ', truncated' : ''}).`;
     } else {
-      searchSummary = `Searched for date: ${temporal.resolvedDisplay}. No matching records found.`;
+      searchSummary = `Searched (${mode}) for date: ${temporal.resolvedDisplay}. No matching records found.`;
     }
   } else if (hasMatch) {
-    searchSummary = `Searched by topic keywords: [${substantiveTerms.join(', ')}]. Found ${selectedExcerpts.length} prior message records.`;
+    searchSummary = `Searched (${mode}) by topic: [${substantiveTerms.join(', ')}]. Found ${selectedExcerpts.length} prior message records.`;
   } else {
     searchSummary = 'No matching historical conversation records found in saved database.';
   }
@@ -478,5 +566,7 @@ export function retrieveRelevantHistory(
     totalDayMessages,
     packedDayMessages,
     truncationNote,
+    retrievalMode: mode,
+    latencyMs: Date.now() - startedAt,
   };
 }
