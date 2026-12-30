@@ -10,63 +10,87 @@ interface StatusIndicatorProps {
   configured?: boolean;
 }
 
+function summarizeHeaderError(error: string): string {
+  const lower = error.toLowerCase();
+  if (lower.includes('413') || lower.includes('too large') || lower.includes('tokens per minute') || lower.includes('token limit')) {
+    return 'Input Limit Exceeded';
+  }
+  if (lower.includes('429') || lower.includes('rate limit')) {
+    return 'Rate Limited';
+  }
+  if (lower.includes('401') || lower.includes('403') || lower.includes('authentication') || lower.includes('api key')) {
+    return 'Auth Error';
+  }
+  if (lower.includes('402') || lower.includes('credit') || lower.includes('quota')) {
+    return 'Quota Error';
+  }
+  if (lower.includes('timed out') || lower.includes('timeout')) {
+    return 'Timed Out';
+  }
+  return 'Request Error';
+}
+
 export function StatusIndicator({ phase, error, configured = true }: StatusIndicatorProps) {
   if (error) {
     return (
-      <div className="flex items-center gap-1.5 text-xs text-red-600 bg-red-50 border border-red-200 px-2.5 py-1 rounded">
-        <span className="font-semibold">Error: {error}</span>
+      <div
+        className="flex items-center gap-1.5 text-xs text-red-700 bg-red-50 border border-red-200 px-2.5 py-1 rounded whitespace-nowrap shrink-0 max-w-[180px]"
+        title={error}
+      >
+        <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
+        <span className="font-semibold truncate">{summarizeHeaderError(error)}</span>
       </div>
     );
   }
 
   if (phase === 'retrieving_history') {
     return (
-      <div className="flex items-center gap-2 text-xs text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded animate-pulse">
-        <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
-        <span>Searching conversation history...</span>
+      <div className="flex items-center gap-2 text-xs text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded whitespace-nowrap shrink-0">
+        <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse shrink-0" />
+        <span>Checking history...</span>
       </div>
     );
   }
 
   if (phase === 'searching_web') {
     return (
-      <div className="flex items-center gap-2 text-xs text-orange-700 bg-orange-50 border border-orange-200 px-2.5 py-1 rounded animate-pulse">
-        <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse" />
-        <span className="font-bold">Searching live web...</span>
+      <div className="flex items-center gap-2 text-xs text-orange-700 bg-orange-50 border border-orange-200 px-2.5 py-1 rounded whitespace-nowrap shrink-0">
+        <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse shrink-0" />
+        <span className="font-bold">Searching web...</span>
       </div>
     );
   }
 
   if (phase === 'thinking') {
     return (
-      <div className="flex items-center gap-2 text-xs text-purple-700 bg-purple-50 border border-purple-200 px-2.5 py-1 rounded animate-pulse">
-        <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse" />
-        <span className="font-semibold">Working through the evidence...</span>
+      <div className="flex items-center gap-2 text-xs text-gray-700 bg-gray-100 border border-gray-300 px-2.5 py-1 rounded whitespace-nowrap shrink-0">
+        <span className="w-2 h-2 rounded-full bg-gray-600 animate-pulse shrink-0" />
+        <span className="font-semibold">Reasoning...</span>
       </div>
     );
   }
 
   if (phase === 'writing') {
     return (
-      <div className="flex items-center gap-2 text-xs text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded">
-        <span className="w-2 h-2 rounded-full bg-green-500" />
-        <span>Synthesizing answer...</span>
+      <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded whitespace-nowrap shrink-0">
+        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+        <span>Synthesizing...</span>
       </div>
     );
   }
 
   if (!configured) {
     return (
-      <div className="flex items-center gap-1.5 text-xs text-amber-700">
-        <span className="w-2 h-2 rounded-full bg-amber-400" />
-        <span>No provider configured</span>
+      <div className="flex items-center gap-1.5 text-xs text-amber-700 whitespace-nowrap shrink-0">
+        <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+        <span>No provider</span>
       </div>
     );
   }
 
   return (
-    <div className="flex items-center gap-1.5 text-xs text-gray-500">
-      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+    <div className="flex items-center gap-1.5 text-xs text-gray-500 whitespace-nowrap shrink-0">
+      <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
       <span>Ready</span>
     </div>
   );

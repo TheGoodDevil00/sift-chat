@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { Sidebar } from './Sidebar';
 import { MessageList } from './MessageList';
 import { MessageInput } from './MessageInput';
 import { EmptyState } from './EmptyState';
 import { StatusIndicator } from './StatusIndicator';
+import { ExecutionInspectorDrawer } from './ExecutionInspectorDrawer';
 import {
   ProviderSettingsModal,
   ALL_SUPPORTED_PROVIDERS,
@@ -17,6 +18,7 @@ import { useChatStream } from '@/hooks/useChatStream';
 
 export function SiftChat() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [inspectedMessageId, setInspectedMessageId] = useState<string | null>(null);
 
   // Detect user's local IANA timezone
   const [timezone] = useState(() => {
@@ -95,6 +97,15 @@ export function SiftChat() {
   }, [connectToThreadStream]);
 
   const error = streamError || convError;
+
+  const latestAssistantMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant' && messages[i].id) {
+        return messages[i].id;
+      }
+    }
+    return null;
+  }, [messages]);
 
   const isLocalProvider =
     providerConfig.provider === 'ollama' || providerConfig.provider === 'local';
@@ -179,24 +190,35 @@ export function SiftChat() {
             >
               ☰
             </button>
-            <h1 className="text-xl md:text-2xl font-bold tracking-tight uppercase flex items-center gap-2">
+            <h1 className="text-xl md:text-2xl font-bold tracking-tight uppercase flex items-center gap-2 whitespace-nowrap shrink-0">
               <img
                 src="/sift-favicon.png"
                 alt="Sift Logo"
                 className="w-6 h-6 rounded object-contain shrink-0"
               />
               <span>Sift</span>
-              <span className="text-xs font-normal text-gray-500 normal-case hidden sm:inline border-l pl-2 border-gray-300">
+              <span className="text-xs font-normal text-gray-500 normal-case hidden md:inline border-l pl-2 border-gray-300 whitespace-nowrap">
                 Temporal Web Research Agent
               </span>
             </h1>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+            {latestAssistantMessageId && !isGenerating && (
+              <button
+                type="button"
+                onClick={() => setInspectedMessageId(latestAssistantMessageId)}
+                className="px-2.5 py-1 text-xs border border-gray-300 hover:border-orange-500 hover:bg-orange-50/50 rounded font-mono text-gray-700 hidden sm:flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs whitespace-nowrap shrink-0"
+                title="Inspect latest turn execution trace and claim verification"
+              >
+                <span>Inspect Execution</span>
+              </button>
+            )}
+
             {isGenerating && (
               <button
                 onClick={handleStopGenerating}
-                className="px-2.5 py-1 text-xs border border-red-300 hover:bg-red-50 text-red-600 rounded font-mono font-medium cursor-pointer flex items-center gap-1 shadow-2xs"
+                className="px-2.5 py-1 text-xs border border-red-300 hover:bg-red-50 text-red-600 rounded font-mono font-medium cursor-pointer flex items-center gap-1 shadow-2xs whitespace-nowrap shrink-0"
                 title="Stop current generation"
               >
                 <span>⏹</span>
@@ -205,15 +227,15 @@ export function SiftChat() {
             )}
 
             {/* Model Provider Selector & Quick-Switch Dropdown */}
-            <div className="relative" ref={providerMenuRef}>
+            <div className="relative shrink-0" ref={providerMenuRef}>
               <button
                 onClick={() => setIsProviderMenuOpen(!isProviderMenuOpen)}
-                className="px-2.5 py-1 text-xs border border-gray-300 hover:border-orange-500 hover:bg-orange-50/50 rounded font-mono text-gray-700 flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+                className="px-2.5 py-1 text-xs border border-gray-300 hover:border-orange-500 hover:bg-orange-50/50 rounded font-mono text-gray-700 flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
                 title="Select Active Provider or Configure Keys"
               >
-                <span className="w-1.5 h-1.5 bg-orange-500 rounded-full" />
+                <span className="w-1.5 h-1.5 bg-orange-500 rounded-full shrink-0" />
                 <span className="font-semibold uppercase">{providerConfig.provider}</span>
-                <span className="text-gray-400 hidden lg:inline">
+                <span className="text-gray-400 hidden lg:inline truncate max-w-[150px]">
                   ({providerConfig.model || 'select model'})
                 </span>
                 <span className="text-gray-400 text-[10px]">▼</span>
@@ -312,24 +334,31 @@ export function SiftChat() {
             {messages.length === 0 && !streamingMessage ? (
               <EmptyState onSelectPrompt={handleSendMessage} />
             ) : (
-              <MessageList messages={messages} streamingMessage={streamingMessage} />
+              <MessageList
+                messages={messages}
+                streamingMessage={streamingMessage}
+                onInspectExecution={setInspectedMessageId}
+              />
             )}
 
-            {/* Recoverable Generation Error Banner (conversation load errors remain strictly in top-right status indicator) */}
+            {/* Recoverable Generation Error Banner */}
             {streamError && (
-              <div className="my-3 p-3 bg-red-50 border border-red-300 rounded-md text-xs text-red-700 flex items-center justify-between shadow-2xs">
-                <span>{streamError}</span>
-                <div className="flex items-center gap-2 ml-3">
+              <div className="my-3 p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs max-w-full overflow-hidden">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="font-semibold text-red-900">Request could not be completed</div>
+                  <p className="text-red-700 leading-relaxed break-words">{streamError}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     onClick={() => setIsSettingsOpen(true)}
-                    className="px-2.5 py-1 border border-red-400 hover:bg-red-100 text-red-800 font-medium rounded cursor-pointer"
+                    className="px-3 py-1.5 border border-red-300 bg-white hover:bg-red-100 text-red-800 font-medium rounded cursor-pointer whitespace-nowrap"
                   >
-                    Configure Key
+                    Switch Model / Key
                   </button>
                   {lastFailedPrompt && (
                     <button
                       onClick={handleRetry}
-                      className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white font-semibold rounded cursor-pointer"
+                      className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white font-semibold rounded cursor-pointer whitespace-nowrap"
                     >
                       Retry
                     </button>
@@ -351,6 +380,12 @@ export function SiftChat() {
           </div>
         </footer>
       </div>
+
+      {/* Execution Trace & Claim Verification Inspector Drawer */}
+      <ExecutionInspectorDrawer
+        messageId={inspectedMessageId}
+        onClose={() => setInspectedMessageId(null)}
+      />
 
       {/* Provider & Key Settings Modal / Soft Prompt */}
       <ProviderSettingsModal

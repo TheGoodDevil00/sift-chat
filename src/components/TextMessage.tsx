@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import markdownit from 'markdown-it';
 import type { Citation, Source } from '@/types/chat';
 import { SourcesList } from './SourcesList';
@@ -42,33 +42,38 @@ interface TextMessageProps {
   citations?: Citation[];
   sources?: Source[];
   isStreaming?: boolean;
+  onInspectExecution?: (messageId: string) => void;
 }
 
-export function TextMessage({
+export const TextMessage = React.memo(function TextMessage({
+  id,
   role,
   content,
   createdAt,
   citations = [],
   sources = [],
   isStreaming,
+  onInspectExecution,
 }: TextMessageProps) {
   const isAssistant = role === 'assistant';
 
-  let timeString = '';
-  if (createdAt) {
+  const timeString = useMemo(() => {
+    if (!createdAt) return '';
     try {
-      const d = new Date(createdAt);
-      timeString = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return new Date(createdAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
     } catch {
-      timeString = '';
+      return '';
     }
-  }
+  }, [createdAt]);
 
-  const renderedHtml = content
-    ? md.render(content)
-    : isStreaming
-    ? md.render('...')
-    : '';
+  const renderedHtml = useMemo(() => {
+    if (content) return md.render(content);
+    if (isStreaming) return md.render('...');
+    return '';
+  }, [content, isStreaming]);
 
   return (
     <div
@@ -78,11 +83,23 @@ export function TextMessage({
           : 'bg-white border-gray-300 ml-4 md:ml-12'
       }`}
     >
-      <div className="flex items-center justify-between text-xs text-gray-500 mb-2 border-b border-gray-100 pb-1">
+      <div className="flex items-center justify-between text-xs text-gray-500 mb-2 border-b border-gray-100 pb-1 gap-2">
         <span className="font-bold uppercase tracking-wider text-xs">
           {isAssistant ? 'Sift Assistant' : 'You'}
         </span>
-        {timeString && <span>{timeString}</span>}
+        <div className="flex items-center gap-2">
+          {isAssistant && !isStreaming && id && onInspectExecution && (
+            <button
+              type="button"
+              onClick={() => onInspectExecution(id)}
+              className="px-2 py-0.5 text-[11px] font-mono border border-gray-200 hover:border-orange-400 hover:bg-orange-50 hover:text-orange-800 text-gray-600 rounded transition-colors cursor-pointer"
+              title="Inspect execution timeline, retrieval, tool calls, and claim verification"
+            >
+              Inspect Execution
+            </button>
+          )}
+          {timeString && <span>{timeString}</span>}
+        </div>
       </div>
 
       {renderedHtml ? (
@@ -106,4 +123,4 @@ export function TextMessage({
       )}
     </div>
   );
-}
+});

@@ -283,6 +283,9 @@ export function ProviderSettingsModal({
       const initialProv = activeConfig.provider || 'groq';
       setSelectedProvider(initialProv);
       setActiveProvider(initialProv);
+      setPendingKeys({});
+      setFetchError(null);
+      setWarning(null);
 
       // Load stored models for all providers from localStorage
       const initialModels: Partial<Record<SupportedProvider, string>> = {};
@@ -922,7 +925,9 @@ export function ProviderSettingsModal({
               <div className="relative">
                 <input
                   type={showKey ? 'text' : 'password'}
-                  autoComplete="off"
+                  name={`sift-api-key-${selectedProvider}`}
+                  autoComplete="new-password"
+                  data-lpignore="true"
                   autoCorrect="off"
                   spellCheck="false"
                   value={currentKeyInput}
@@ -939,6 +944,26 @@ export function ProviderSettingsModal({
                   className="w-full p-2.5 border-2 border-gray-300 rounded focus:border-orange-500 focus:outline-none font-mono text-sm bg-white"
                 />
               </div>
+
+              {/* Saved OpenRouter key format check */}
+              {selectedProvider === 'openrouter' &&
+                currentProviderStatus?.isConfigured &&
+                !currentKeyInput &&
+                currentProviderStatus.fingerprint &&
+                !currentProviderStatus.fingerprint.startsWith('sk-o') && (
+                  <div className="mt-2 p-2 bg-amber-50 border border-amber-300 rounded text-amber-900 text-xs font-sans">
+                    ⚠️ Saved key fingerprint (<code>{currentProviderStatus.fingerprint}</code>) does not start with <code>sk-or-v1-</code>. Click <strong>Remove Key</strong> above and paste your OpenRouter key from{' '}
+                    <a
+                      href="https://openrouter.ai/keys"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline font-semibold"
+                    >
+                      openrouter.ai/keys
+                    </a>
+                    .
+                  </div>
+                )}
 
               {/* Security & Encryption Status Badges */}
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">

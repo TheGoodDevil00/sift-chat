@@ -11,15 +11,45 @@ interface MessageListProps {
     thinking?: string;
     phase: ChatPhase | null;
   } | null;
+  onInspectExecution?: (messageId: string) => void;
 }
 
-export function MessageList({ messages, streamingMessage }: MessageListProps) {
+export function MessageList({
+  messages,
+  streamingMessage,
+  onInspectExecution,
+}: MessageListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const prevCountRef = useRef(0);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, streamingMessage?.content, streamingMessage?.thinking, streamingMessage?.phase]);
+    const scrollParent = listRef.current?.closest('main');
+    const isNewMessage = messages.length !== prevCountRef.current;
+    prevCountRef.current = messages.length;
+
+    if (scrollParent) {
+      const distanceFromBottom =
+        scrollParent.scrollHeight - scrollParent.scrollTop - scrollParent.clientHeight;
+      // Do not yank the viewport back down if the user scrolled up to read earlier messages
+      if (!isNewMessage && distanceFromBottom > 180) {
+        return;
+      }
+      if (isNewMessage) {
+        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      } else {
+        scrollParent.scrollTop = scrollParent.scrollHeight;
+      }
+      return;
+    }
+
+    bottomRef.current?.scrollIntoView({ behavior: isNewMessage ? 'smooth' : 'auto' });
+  }, [
+    messages.length,
+    streamingMessage?.content,
+    streamingMessage?.thinking,
+    streamingMessage?.phase,
+  ]);
 
   return (
     <div
@@ -37,6 +67,7 @@ export function MessageList({ messages, streamingMessage }: MessageListProps) {
           createdAt={m.created_at}
           citations={m.citations}
           sources={m.sources}
+          onInspectExecution={onInspectExecution}
         />
       ))}
 

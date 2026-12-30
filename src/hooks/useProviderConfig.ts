@@ -110,7 +110,7 @@ export function useProviderConfig() {
       const model =
         localStorage.getItem(`sift_model_${newProv}`) ||
         serverStatus?.defaultModels?.[newProv] ||
-        (newProv === 'ollama' ? 'my-custom-model:latest' : newProv === 'local' ? 'local-model' : '');
+        (newProv === 'ollama' ? 'llama3.2' : newProv === 'local' ? 'local-model' : '');
 
       const customBaseUrl =
         localStorage.getItem(`sift_base_url_${newProv}`) ||
