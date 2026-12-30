@@ -5,6 +5,7 @@ import { Sidebar } from './Sidebar';
 import { MessageList } from './MessageList';
 import { MessageInput } from './MessageInput';
 import { EmptyState } from './EmptyState';
+import { WelcomeSetup } from './WelcomeSetup';
 import { StatusIndicator } from './StatusIndicator';
 import { ExecutionInspectorDrawer } from './ExecutionInspectorDrawer';
 import {
@@ -19,6 +20,17 @@ import { useChatStream } from '@/hooks/useChatStream';
 export function SiftChat() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectedMessageId, setInspectedMessageId] = useState<string | null>(null);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<'providers' | 'web_search'>(
+    'providers'
+  );
+  const [welcomeSkipped, setWelcomeSkipped] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return sessionStorage.getItem('sift_welcome_skipped') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   // Detect user's local IANA timezone
   const [timezone] = useState(() => {
@@ -33,6 +45,7 @@ export function SiftChat() {
   // 1. Provider & Key Configuration Hook
   const {
     providerConfig,
+    configLoaded,
     serverStatus,
     vaultStatuses,
     isSettingsOpen,
@@ -113,6 +126,34 @@ export function SiftChat() {
     isLocalProvider ||
       vaultStatuses[providerConfig.provider]?.isConfigured ||
       serverStatus?.providers[providerConfig.provider]
+  );
+
+  const hasAnyProviderKey = Boolean(
+    serverStatus?.hasAnyKey ||
+      ALL_SUPPORTED_PROVIDERS.some(
+        (p) => p !== 'ollama' && p !== 'local' && vaultStatuses[p]?.isConfigured
+      )
+  );
+
+  const hasAnySearchKey = Boolean(
+    vaultStatuses['exa']?.isConfigured ||
+      vaultStatuses['firecrawl']?.isConfigured ||
+      vaultStatuses['tavily']?.isConfigured ||
+      serverStatus?.searchProviders?.exa ||
+      serverStatus?.searchProviders?.firecrawl ||
+      serverStatus?.searchProviders?.tavily
+  );
+
+  const showWelcomeSetup = configLoaded && !hasAnyProviderKey && !welcomeSkipped;
+
+  const openSettingsSection = useCallback(
+    (section: 'providers' | 'web_search') => {
+      setSettingsInitialSection(section);
+      setIsProviderMenuOpen(false);
+      setIsSoftPrompt(false);
+      setIsSettingsOpen(true);
+    },
+    [setIsProviderMenuOpen, setIsSettingsOpen, setIsSoftPrompt]
   );
 
   // Load conversation and reconnect to thread stream if active on server
@@ -305,11 +346,7 @@ export function SiftChat() {
                   <div className="border-t border-gray-100 pt-1 mt-1 px-1">
                     <button
                       type="button"
-                      onClick={() => {
-                        setIsProviderMenuOpen(false);
-                        setIsSoftPrompt(false);
-                        setIsSettingsOpen(true);
-                      }}
+                      onClick={() => openSettingsSection('providers')}
                       className="w-full text-left px-2.5 py-1.5 text-xs text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded font-medium flex items-center justify-between cursor-pointer"
                     >
                       <span>⚙ Manage Providers & Keys...</span>
@@ -332,7 +369,39 @@ export function SiftChat() {
         <main className="flex-1 overflow-y-auto overflow-x-hidden p-2 md:p-6 min-w-0">
           <div className="max-w-4xl mx-auto w-full min-w-0 pb-4">
             {messages.length === 0 && !streamingMessage ? (
-              <EmptyState onSelectPrompt={handleSendMessage} />
+              showWelcomeSetup ? (
+                <WelcomeSetup
+                  serverStatus={serverStatus}
+                  vaultStatuses={vaultStatuses}
+                  onComplete={(cfg) => {
+                    handleSaveProviderConfig(cfg);
+                    setWelcomeSkipped(false);
+                  }}
+                  onSkip={() => {
+                    try {
+                      sessionStorage.setItem('sift_welcome_skipped', 'true');
+                    } catch {}
+                    setWelcomeSkipped(true);
+                  }}
+                  onOpenFullSettings={() => openSettingsSection('providers')}
+                />
+              ) : (
+                <EmptyState
+                  onSelectPrompt={handleSendMessage}
+                  providerLabel={PROVIDER_LABELS[providerConfig.provider]}
+                  modelName={providerConfig.model}
+                  hasProviderKey={isActiveProviderConfigured}
+                  hasSearchKey={hasAnySearchKey}
+                  onOpenProviderSettings={() => openSettingsSection('providers')}
+                  onOpenSearchSettings={() => openSettingsSection('web_search')}
+                  onOpenWelcomeSetup={() => {
+                    try {
+                      sessionStorage.removeItem('sift_welcome_skipped');
+                    } catch {}
+                    setWelcomeSkipped(false);
+                  }}
+                />
+              )
             ) : (
               <MessageList
                 messages={messages}
@@ -395,6 +464,7 @@ export function SiftChat() {
         activeConfig={providerConfig}
         onSaveConfig={handleSaveProviderConfig}
         isSoftPrompt={isSoftPrompt}
+        initialSection={settingsInitialSection}
       />
     </div>
   );

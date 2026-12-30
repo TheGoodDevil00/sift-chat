@@ -11,15 +11,18 @@ import {
   type ProviderKeyStatus,
 } from '@/lib/crypto/vault';
 
+import { OPENROUTER_FREE_ROUTER_ID } from '@/lib/agent/providers/list-models';
+
 export function useProviderConfig() {
   const [providerConfig, setProviderConfig] = useState<ClientProviderConfig>({
-    provider: 'groq',
-    model: 'llama-3.3-70b-versatile',
+    provider: 'openrouter',
+    model: OPENROUTER_FREE_ROUTER_ID,
   });
+  const [configLoaded, setConfigLoaded] = useState(false);
   const [serverStatus, setServerStatus] = useState<ProviderServerStatus | null>(null);
   const [vaultStatuses, setVaultStatuses] = useState<
-    Record<SupportedProvider, ProviderKeyStatus>
-  >({} as Record<SupportedProvider, ProviderKeyStatus>);
+    Record<string, ProviderKeyStatus>
+  >({});
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isProviderMenuOpen, setIsProviderMenuOpen] = useState(false);
   const [isSoftPrompt, setIsSoftPrompt] = useState(false);
@@ -57,11 +60,11 @@ export function useProviderConfig() {
           const savedProvider =
             (localStorage.getItem('sift_active_provider') as SupportedProvider) ||
             data.defaultProvider ||
-            'groq';
+            'openrouter';
           const savedModel =
             localStorage.getItem(`sift_model_${savedProvider}`) ||
             data.defaultModels?.[savedProvider] ||
-            '';
+            (savedProvider === 'openrouter' ? OPENROUTER_FREE_ROUTER_ID : '');
           const savedKey = await getProviderKey(savedProvider);
           const savedBaseUrl =
             localStorage.getItem(`sift_base_url_${savedProvider}`) ||
@@ -82,19 +85,11 @@ export function useProviderConfig() {
             customBaseUrl: savedBaseUrl,
           };
           setProviderConfig(restoredConfig);
-
-          const hasAnyVaultKey = Object.values(initialVaultStatuses).some(
-            (v) => v.isConfigured
-          );
-          const hasDismissed = sessionStorage.getItem('sift_soft_prompt_dismissed') === 'true';
-
-          if (!data.hasAnyKey && !hasAnyVaultKey && !hasDismissed) {
-            setIsSoftPrompt(true);
-            setIsSettingsOpen(true);
-          }
         }
       } catch (err) {
         console.warn('Failed to load server config status:', err);
+      } finally {
+        setConfigLoaded(true);
       }
     }
     initConfig();
@@ -110,7 +105,13 @@ export function useProviderConfig() {
       const model =
         localStorage.getItem(`sift_model_${newProv}`) ||
         serverStatus?.defaultModels?.[newProv] ||
-        (newProv === 'ollama' ? 'llama3.2' : newProv === 'local' ? 'local-model' : '');
+        (newProv === 'openrouter'
+          ? OPENROUTER_FREE_ROUTER_ID
+          : newProv === 'ollama'
+          ? 'llama3.2'
+          : newProv === 'local'
+          ? 'local-model'
+          : '');
 
       const customBaseUrl =
         localStorage.getItem(`sift_base_url_${newProv}`) ||
@@ -149,6 +150,7 @@ export function useProviderConfig() {
   return {
     providerConfig,
     setProviderConfig,
+    configLoaded,
     serverStatus,
     vaultStatuses,
     isSettingsOpen,

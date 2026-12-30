@@ -38,17 +38,18 @@ interface ProviderSettingsModalProps {
   activeConfig: ClientProviderConfig;
   onSaveConfig: (config: ClientProviderConfig) => void;
   isSoftPrompt?: boolean;
+  initialSection?: 'providers' | 'web_search';
 }
 
 export const ALL_SUPPORTED_PROVIDERS: SupportedProvider[] = [
-  'groq',
+  'openrouter',
   'openai',
   'anthropic',
   'gemini',
+  'groq',
   'deepseek',
   'xai',
   'cohere',
-  'openrouter',
   'ollama',
   'local',
 ];
@@ -73,14 +74,15 @@ export function ProviderSettingsModal({
   activeConfig,
   onSaveConfig,
   isSoftPrompt = false,
+  initialSection = 'providers',
 }: ProviderSettingsModalProps) {
   // Navigation / Selection states
-  const [selectedSection, setSelectedSection] = useState<'providers' | 'web_search'>('providers');
+  const [selectedSection, setSelectedSection] = useState<'providers' | 'web_search'>(initialSection);
   const [selectedProvider, setSelectedProvider] = useState<SupportedProvider>(
-    activeConfig.provider || 'groq'
+    activeConfig.provider || 'openrouter'
   );
   const [activeProvider, setActiveProvider] = useState<SupportedProvider>(
-    activeConfig.provider || 'groq'
+    activeConfig.provider || 'openrouter'
   );
 
   // Multi-provider key and model states (preserved across provider tab switches)
@@ -280,7 +282,8 @@ export function ProviderSettingsModal({
   // Initialize modal state on open ONLY (guarded against re-renders & recursion)
   useEffect(() => {
     if (isOpen && !prevIsOpenRef.current) {
-      const initialProv = activeConfig.provider || 'groq';
+      const initialProv = activeConfig.provider || 'openrouter';
+      setSelectedSection(initialSection);
       setSelectedProvider(initialProv);
       setActiveProvider(initialProv);
       setPendingKeys({});
@@ -318,7 +321,7 @@ export function ProviderSettingsModal({
     }
 
     prevIsOpenRef.current = isOpen;
-  }, [isOpen, activeConfig.provider, activeConfig.model, refreshVault, fetchLiveModels]);
+  }, [isOpen, initialSection, activeConfig.provider, activeConfig.model, refreshVault, fetchLiveModels]);
 
   if (!isOpen) return null;
 
@@ -865,15 +868,20 @@ export function ProviderSettingsModal({
             {/* OpenRouter Free Models Notice */}
             {selectedProvider === 'openrouter' && (
               <div className="p-2.5 bg-blue-50 border border-blue-200 rounded text-blue-900 text-xs font-sans leading-relaxed">
-                💡 <strong>OpenRouter Notice:</strong> If your account has zero credits, you can use free models ending in <code>:free</code> (e.g.{' '}
+                💡 <strong>Free Models Router ($0):</strong> Select{' '}
                 <code className="bg-white/80 px-1 py-0.5 rounded border border-blue-200">
-                  meta-llama/llama-3.3-70b-instruct:free
+                  openrouter/free
                 </code>{' '}
-                or{' '}
-                <code className="bg-white/80 px-1 py-0.5 rounded border border-blue-200">
-                  google/gemini-2.0-flash-lite-preview-02-05:free
-                </code>
-                ) with 0 balance. Paid models require adding credits on openrouter.ai.
+                to automatically route across OpenRouter’s free tool-calling models with zero balance. Create a free API key at{' '}
+                <a
+                  href="https://openrouter.ai/settings/keys"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline font-semibold"
+                >
+                  openrouter.ai/settings/keys
+                </a>
+                .
               </div>
             )}
 
