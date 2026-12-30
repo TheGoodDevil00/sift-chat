@@ -99,7 +99,9 @@ export function getConfig(): AppConfig {
     TAVILY_API_KEY: process.env.TAVILY_API_KEY || '',
     BRAVE_API_KEY: process.env.BRAVE_API_KEY || '',
 
-    DATABASE_PATH: process.env.DATABASE_PATH || './data/sift.sqlite',
+    DATABASE_PATH:
+      process.env.DATABASE_PATH ||
+      (process.env.VERCEL ? '/tmp/sift.sqlite' : './data/sift.sqlite'),
     PORT: process.env.PORT || 3000,
   };
 
@@ -163,14 +165,15 @@ export function getPublicConfigSummary() {
     hasGroq ||
     hasOpenRouter;
 
-  let defaultProvider: SupportedProvider = 'openai';
-  if (hasAnthropic && !hasOpenAi) defaultProvider = 'anthropic';
-  else if (hasGemini && !hasOpenAi) defaultProvider = 'gemini';
-  else if (hasDeepSeek && !hasOpenAi) defaultProvider = 'deepseek';
-  else if (hasXai && !hasOpenAi) defaultProvider = 'xai';
-  else if (hasCohere && !hasOpenAi) defaultProvider = 'cohere';
-  else if (hasGroq && !hasOpenAi) defaultProvider = 'groq';
-  else if (hasOpenRouter && !hasOpenAi) defaultProvider = 'openrouter';
+  let defaultProvider: SupportedProvider = 'openrouter';
+  if (hasOpenRouter || !hasAnyKey) defaultProvider = 'openrouter';
+  else if (hasOpenAi) defaultProvider = 'openai';
+  else if (hasAnthropic) defaultProvider = 'anthropic';
+  else if (hasGemini) defaultProvider = 'gemini';
+  else if (hasDeepSeek) defaultProvider = 'deepseek';
+  else if (hasXai) defaultProvider = 'xai';
+  else if (hasCohere) defaultProvider = 'cohere';
+  else if (hasGroq) defaultProvider = 'groq';
 
   return {
     providers: {
@@ -199,7 +202,7 @@ export function getPublicConfigSummary() {
       xai: config.xaiModel,
       cohere: config.cohereModel,
       groq: config.groqModel,
-      openrouter: config.openrouterModel,
+      openrouter: config.openrouterModel || 'openrouter/free',
     },
   };
 }

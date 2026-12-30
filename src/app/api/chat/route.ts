@@ -22,7 +22,9 @@ import { ExecutionTracer } from '@/lib/telemetry/trace';
 import { randomUUID } from 'crypto';
 import type { Conversation, Message } from '@/types/chat';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function generateTitle(message: string): string {
   const clean = message.replace(/\s+/g, ' ').trim();
@@ -102,8 +104,8 @@ export async function POST(req: NextRequest) {
       requestId: clientRequestId,
       correlationId,
       conversationId: requestedConversationId || 'pending',
-      provider: providerConfig?.provider || 'openai',
-      model: providerConfig?.model || 'default',
+      provider: providerConfig?.provider || 'openrouter',
+      model: providerConfig?.model || 'openrouter/free',
     });
     tracer.recordSpan('request.validation', valDurationMs, {
       timezone,

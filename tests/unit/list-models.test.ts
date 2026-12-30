@@ -140,13 +140,15 @@ describe('listProviderModels', () => {
     const result = await listProviderModels('openrouter', 'sk-or-v1-test');
     expect(result.provider).toBe('openrouter');
     expect(result.warning).toBeUndefined();
-    expect(result.models.length).toBe(2);
-    expect(result.models[0].id).toBe('anthropic/claude-3.5-sonnet');
-    expect(result.models[1].id).toBe('meta-llama/llama-3.3-70b-instruct:free');
+    expect(result.models.length).toBe(3);
+    expect(result.models[0].id).toBe('openrouter/free');
+    expect(result.models[1].id).toBe('anthropic/claude-3.5-sonnet');
+    expect(result.models[2].id).toBe('meta-llama/llama-3.3-70b-instruct:free');
 
     // Non-sk-or key should return models with a clear format warning instead of failing silently
     const badKeyResult = await listProviderModels('openrouter', 'gsk_wrong_provider_key');
-    expect(badKeyResult.models.length).toBe(2);
+    expect(badKeyResult.models.length).toBe(3);
+    expect(badKeyResult.models[0].id).toBe('openrouter/free');
     expect(badKeyResult.warning).toContain('Groq');
   });
 

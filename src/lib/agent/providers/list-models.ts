@@ -1,6 +1,8 @@
 import type { SupportedProvider } from '@/types/chat';
 import { normalizeApiKey, validateProviderKeyFormat } from '@/lib/crypto/scrub';
 
+export const OPENROUTER_FREE_ROUTER_ID = 'openrouter/free';
+
 export interface ProviderModelItem {
   id: string;
   name: string;
@@ -61,6 +63,12 @@ export const PROVIDER_FALLBACK_MODELS: Record<SupportedProvider, ProviderModelIt
     { id: 'command-r-08-2024', name: 'command-r-08-2024' },
   ],
   openrouter: [
+    {
+      id: OPENROUTER_FREE_ROUTER_ID,
+      name: 'Free Models Router (openrouter/free — $0 Auto)',
+      contextWindow: 200000,
+      description: 'Automatically routes to available free models supporting tool calling.',
+    },
     { id: 'anthropic/claude-sonnet-5.6', name: 'Anthropic: Claude Sonnet 5.6' },
     { id: 'google/gemini-4-carbon', name: 'Google: Gemini 4 Carbon' },
     { id: 'google/gemini-4-hydrogen', name: 'Google: Gemini 4 Hydrogen' },
@@ -519,9 +527,12 @@ async function fetchOpenRouterModels(
   apiKey: string,
   signal: AbortSignal
 ): Promise<ListModelsResult> {
+  const referer = process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}`
+    : 'https://sift.local';
   const baseHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
-    'HTTP-Referer': 'https://sift.local',
+    'HTTP-Referer': referer,
     'X-Title': 'Sift Research Agent',
   };
   const headers: Record<string, string> = { ...baseHeaders };
@@ -594,6 +605,20 @@ async function fetchOpenRouterModels(
     contextWindow: m.context_length,
     description: m.description,
   }));
+
+  // Pin OpenRouter's Free Models Router (openrouter/free) as the default first option
+  const freeRouterIdx = models.findIndex((m) => m.id === OPENROUTER_FREE_ROUTER_ID);
+  if (freeRouterIdx > 0) {
+    const [freeRouter] = models.splice(freeRouterIdx, 1);
+    models.unshift(freeRouter);
+  } else if (freeRouterIdx === -1) {
+    models.unshift({
+      id: OPENROUTER_FREE_ROUTER_ID,
+      name: 'Free Models Router (openrouter/free — $0 Auto)',
+      contextWindow: 200000,
+      description: 'Automatically routes to available free models supporting tool calling.',
+    });
+  }
 
   return {
     provider: 'openrouter',

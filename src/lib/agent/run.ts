@@ -7,7 +7,11 @@ import {
   type SearchEvidence,
 } from './tools/web-search';
 import { deepScrapeUrl } from './tools/deep-scrape';
-import { listProviderModels, PROVIDER_FALLBACK_MODELS } from './providers/list-models';
+import {
+  listProviderModels,
+  OPENROUTER_FREE_ROUTER_ID,
+  PROVIDER_FALLBACK_MODELS,
+} from './providers/list-models';
 import {
   createProviderAdapter,
   type ProviderAdapter,
@@ -170,7 +174,7 @@ export async function runAgent(
   tracer?: ExecutionTracer
 ): Promise<AgentRunResult> {
   const config = getConfig();
-  const provider: SupportedProvider = providerConfig?.provider || 'openai';
+  const provider: SupportedProvider = providerConfig?.provider || 'openrouter';
 
   // 1. Validate a client-supplied endpoint before any credential is resolved.
   let safeCustomBaseUrl: string | undefined;
@@ -250,7 +254,7 @@ export async function runAgent(
     else if (provider === 'deepseek') model = config.deepseekModel;
     else if (provider === 'xai') model = config.xaiModel;
     else if (provider === 'cohere') model = config.cohereModel;
-    else if (provider === 'openrouter') model = config.openrouterModel || 'anthropic/claude-sonnet-5.6';
+    else if (provider === 'openrouter') model = config.openrouterModel || OPENROUTER_FREE_ROUTER_ID;
     else if (provider === 'groq') model = config.groqModel;
     else if (provider === 'ollama') model = 'llama3.2';
     else if (provider === 'local') model = 'local-model';

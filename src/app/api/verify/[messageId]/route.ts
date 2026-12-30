@@ -9,7 +9,9 @@ import {
   type SourceEvidenceRecord,
 } from '@/lib/citations/claim-verifier';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function extractEvidenceText(source: {
   title?: string | null;

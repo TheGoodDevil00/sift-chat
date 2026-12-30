@@ -42,7 +42,9 @@ export function createProviderAdapter(
     baseUrl = baseUrl || 'https://api.groq.com/openai/v1';
   } else if (provider === 'openrouter') {
     baseUrl = baseUrl || 'https://openrouter.ai/api/v1';
-    defaultHeaders['HTTP-Referer'] = 'https://sift.local';
+    defaultHeaders['HTTP-Referer'] = process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : 'https://sift.local';
     defaultHeaders['X-Title'] = 'Sift Research Agent';
   } else if (provider === 'ollama') {
     baseUrl = baseUrl || 'http://localhost:11434/v1';
